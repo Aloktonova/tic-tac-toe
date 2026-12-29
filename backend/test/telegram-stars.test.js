@@ -105,7 +105,7 @@ test('does not reuse an existing charge ID for another product', async () => {
   });
   const result = await fulfillStarsPayment({ database: db, ...base });
 
-  assert.equal(result.status, 'duplicate');
+  assert.equal(result.status, 'conflict');
   assert.equal(db.data.users, undefined);
 });
 
