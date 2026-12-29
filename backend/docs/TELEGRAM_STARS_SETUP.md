@@ -62,3 +62,10 @@ The automated tests use a fake in-memory Realtime Database and do not contact Te
 - `WEBHOOK_SECRET` is not present in the connected Vercel project's environment-variable metadata. A user with Vercel access must add it; this agent has not created or rotated a production secret.
 - The Vercel production deployment is not being changed here. The improvement branch preview is for validation only.
 - Confirm the service-account JSON value is valid in Vercel without copying it into chat or logs.
+
+
+## Dependency audit snapshot
+
+The Node 26 CI run on 2026-12-29 reported 18 backend dependency advisories: 2 critical, 4 high, and 12 moderate. The critical transitive packages reported were `proxy-addr` and `websocket-driver`; high advisories also included `@fastify/busboy`, `@grpc/grpc-js`, `body-parser`, and `node-forge`. The audit identified `firebase-admin` 14.7.0 as the available major-version remediation for several Firebase dependency advisories, while the current manifest still uses 12.7.0.
+
+These vulnerabilities are not resolved by the payment patch. Upgrade the backend dependency tree in a separate reviewed change, run the full backend tests and Vercel preview build, and confirm API compatibility before promoting. Do not use `npm audit fix --force` blindly.
