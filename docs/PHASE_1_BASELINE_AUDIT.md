@@ -50,14 +50,15 @@ A local working-tree checkout, browser automation, Firebase emulator, production
 5. **Payment idempotency has a read-then-write race.** The webhook checks for a charge record, grants the item, then writes the payment record. Concurrent duplicate deliveries can both pass the initial check. Fulfillment and charge claiming need an atomic claim/transaction or equivalent durable idempotency mechanism.
 6. **Public notification-template GET has a database write side effect.** `GET /api/notification-templates` calls `ensureDefaultTemplates` before returning data. A public read should not initialize/mutate database state; make initialization an authenticated admin action or a controlled migration.
 7. **Daily channel reward claim is a non-atomic read/mark/credit sequence.** Concurrent calls can race between checking `claimed` and writing it. It also currently trusts caller-supplied identity. Use a verified identity and atomic idempotency key/transaction.
-8. **Tournament/player-authored data requires authority review.** Some player enrollment fields are self-writable while tournament aggregate results are protected. Validate that all scoring and completion paths are server-generated, not client-derived.
+8. **Firebase server-write compatibility is unresolved.** Several backend paths mutate Realtime Database through unauthenticated REST `fetch` calls even though the server initializes Firebase Admin SDK. The checked-in rules deny direct writes to sensitive fields such as `coins`, `ownedItems`, and `unlockedWallpapers`; whether privileged production rules or query auth are configured is unknown. Verify deployed rules and migrate trusted writes to Firebase Admin SDK before assuming reward/payment fulfillment succeeds.
+9. **Tournament/player-authored data requires authority review.** Some player enrollment fields are self-writable while tournament aggregate results are protected. Validate that all scoring and completion paths are server-generated, not client-derived.
 
 ### Medium / maintenance
 
-9. The README is stale: it says leaderboard, match history and animations are future work even though code paths exist; it instructs running `backend/server.js`, which is absent from the tracked tree.
-10. Large single-file application modules (`script.js` ~190 KB, `style.css` ~74 KB, `backend/api/index.js` ~70 KB) raise maintainability and regression risk. Refactor incrementally with regression coverage, not a wholesale rewrite.
-11. Browser-only and Telegram WebApp flows need separate test coverage; the repository includes a Firebase public client configuration (Firebase web API keys are identifiers, not server credentials). Verify Firebase rules and authorized domains in Firebase console; do not treat this client config as a private secret.
-12. AI modes currently expose Easy/Medium/Hard/Adaptive in UI. The minimax routine appears to provide optimal play for its side, but exhaustive state-space verification and the requested explicit Unbeatable label/mode are still outstanding.
+10. The README is stale: it says leaderboard, match history and animations are future work even though code paths exist; it instructs running `backend/server.js`, which is absent from the tracked tree.
+11. Large single-file application modules (`script.js` ~190 KB, `style.css` ~74 KB, `backend/api/index.js` ~70 KB) raise maintainability and regression risk. Refactor incrementally with regression coverage, not a wholesale rewrite.
+12. Browser-only and Telegram WebApp flows need separate test coverage; the repository includes a Firebase public client configuration (Firebase web API keys are identifiers, not server credentials). Verify Firebase rules and authorized domains in Firebase console; do not treat this client config as a private secret.
+13. AI modes currently expose Easy/Medium/Hard/Adaptive in UI. The minimax routine appears to provide optimal play for its side, but exhaustive state-space verification and the requested explicit Unbeatable label/mode are still outstanding.
 
 ## Protection and next actions
 
@@ -67,3 +68,29 @@ A local working-tree checkout, browser automation, Firebase emulator, production
 - The requested `npx skills add ...` command was not executed: this session has no local project shell/checkout, and the router's own guidance says not to install vendor skills on a user's behalf. The router and task-relevant skill instructions were read from the public skill repository for this work instead.
 - Phase 1 is not fully closed until a local checkout/browser test environment is available and the deployed Firebase rules/backend configuration are compared with the repository.
 - Phase 2 should start with remediation of findings 1–8, beginning with authenticated identity binding and server-authoritative match state. Do not change production rules until emulator tests and compatibility review pass.
+
+
+## Phase 2 progress (work on improvement branch)
+
+Implemented in commits after the baseline:
+- Added `AGENTS.md` with router-first game-development workflow, project constraints, and production safeguards.
+- Added this audit document.
+- `POST /api/check-channel` now validates signed Telegram initData and binds the claimed Firebase UID and optional body Telegram ID to the verified Telegram account.
+- Channel achievement claim now uses Firebase ETag compare-and-set to prevent concurrent duplicate claims.
+- `POST /api/create-invoice` now validates signed Telegram initData and derives the invoice payload identity from the verified user rather than trusting the request body.
+- Public `GET /api/notification-templates` is now a read-only database read; default initialization remains a separate admin operation.
+- Frontend Stars callbacks no longer write paid entitlements directly. They wait for webhook-written Firebase entitlement state before unlocking an item.
+
+Static verification performed after edits:
+- Checked that the new identity-validation and template-read code exists in the improvement branch.
+- Checked that the frontend no longer writes `ownedItems/{itemId}` on a Stars callback.
+- Checked that the Stars callback is declared async where it awaits entitlement confirmation.
+- These are source-level checks only. JavaScript syntax checks, automated tests, Firebase emulator tests, Telegram webhook replay tests, and live payment tests have not been run.
+
+Remaining Phase 2 blockers:
+- Make Stars webhook charge claiming and fulfillment atomic/idempotent under concurrent retries.
+- Move sensitive Firebase server writes to Admin SDK and validate deployed rule compatibility.
+- Make daily login, generic achievement, coin purchases, XP/statistics, match history, and tournament scoring server-authoritative and idempotent.
+- Remove client-side admin identity as an authorization source (server authorization remains the authority; UI visibility is cosmetic).
+- Add executable unit/integration tests and run them in a local checkout or CI.
+- Confirm all changes against the actual deployed Firebase rules without applying any production changes.
