@@ -955,16 +955,24 @@ app.all('/api/check-channel', async (req, res) => {
   }
 
   try {
-    const { userId, telegramId } = req.body || {};
+    const initData = extractTelegramInitData(req);
+    const parsedAuth = parseAndValidateTelegramInitData(initData, BOT_TOKEN);
+    if (!parsedAuth?.user?.id) {
+      return res.status(401).json({ error: 'Valid Telegram initData required' });
+    }
 
-    if (!validateUserId(userId) || !telegramId || !/^\d{1,20}$/.test(String(telegramId))) {
-      return res.status(400).json({
-        error: 'Missing or invalid userId or telegramId'
-      });
+    const verifiedTelegramId = String(parsedAuth.user.id);
+    const { userId, telegramId } = req.body || {};
+    if (
+      !validateUserId(userId)
+      || userId !== verifiedTelegramId
+      || (telegramId !== undefined && String(telegramId) !== verifiedTelegramId)
+    ) {
+      return res.status(403).json({ error: 'Telegram identity does not match the account' });
     }
 
     const response = await fetch(
-      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${encodeURIComponent(CHANNEL_USERNAME)}&user_id=${encodeURIComponent(String(telegramId))}`
+      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${encodeURIComponent(CHANNEL_USERNAME)}&user_id=${encodeURIComponent(verifiedTelegramId)}`
     );
     const data = await response.json();
 
@@ -985,36 +993,28 @@ app.all('/api/check-channel', async (req, res) => {
       });
     }
 
-    const achievementRes = await fetch(
-      `${FIREBASE_DATABASE_URL}/users/${userId}/achievements/join_channel.json`
-    );
-    if (!achievementRes.ok) {
-      throw new Error('Failed to read achievement state');
-    }
+    const achievementUrl = `${FIREBASE_DATABASE_URL}/users/${encodeURIComponent(userId)}/achievements/join_channel.json`;
+    const achievementRes = await fetch(achievementUrl, {
+      headers: { 'X-Firebase-ETag': 'true' }
+    });
+    if (!achievementRes.ok) throw new Error('Failed to read achievement state');
     const achievementData = await achievementRes.json();
     if (achievementData?.claimed) {
-      return res.status(200).json({
-        isMember: true,
-        coinsAwarded: 0,
-        alreadyClaimed: true
-      });
+      return res.status(200).json({ isMember: true, coinsAwarded: 0, alreadyClaimed: true });
     }
 
-    const markClaimedRes = await fetch(
-      `${FIREBASE_DATABASE_URL}/users/${userId}/achievements/join_channel.json`,
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          claimed: true,
-          claimedAt: Date.now(),
-          pendingReward: true
-        })
-      }
-    );
-    if (!markClaimedRes.ok) {
-      throw new Error('Failed to mark achievement claimed');
+    // Compare-and-set prevents simultaneous requests from claiming twice.
+    const achievementEtag = achievementRes.headers.get('etag');
+    if (!achievementEtag) throw new Error('Missing Firebase ETag for reward claim');
+    const markClaimedRes = await fetch(achievementUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': achievementEtag },
+      body: JSON.stringify({ claimed: true, claimedAt: Date.now(), pendingReward: true })
+    });
+    if (markClaimedRes.status === 412) {
+      return res.status(200).json({ isMember: true, coinsAwarded: 0, alreadyClaimed: true });
     }
+    if (!markClaimedRes.ok) throw new Error('Failed to claim achievement');
 
     try {
       await addCoinsAtomic(
@@ -1126,25 +1126,26 @@ app.all('/api/create-invoice', async (req, res) => {
   }
 
   try {
-    const { wallpaperId, userId } = req.body || {};
-
-    if (!validateProductId(wallpaperId, PRODUCTS)) {
-      return res.status(400).json({
-        error: 'Invalid product ID'
-      });
+    const initData = extractTelegramInitData(req);
+    const parsedAuth = parseAndValidateTelegramInitData(initData, BOT_TOKEN);
+    if (!parsedAuth?.user?.id) {
+      return res.status(401).json({ error: 'Valid Telegram initData required' });
     }
 
-    if (!validateUserId(userId)) {
-      return res.status(400).json({
-        error: 'Invalid user ID'
-      });
+    const verifiedUserId = String(parsedAuth.user.id);
+    const { wallpaperId, userId } = req.body || {};
+    if (!validateProductId(wallpaperId, PRODUCTS)) {
+      return res.status(400).json({ error: 'Invalid product ID' });
+    }
+    if (userId !== undefined && String(userId) !== verifiedUserId) {
+      return res.status(403).json({ error: 'Telegram identity does not match the account' });
     }
 
     const product = PRODUCTS[wallpaperId];
 
     const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
     const now = Date.now();
-    const userKey = userId + '_' + clientIp;
+    const userKey = verifiedUserId + '_' + clientIp;
     const userLog = requestLog.get(userKey) || [];
     const recentRequests = userLog.filter(
       t => now - t < RATE_LIMIT_WINDOW_MS
@@ -1184,7 +1185,7 @@ app.all('/api/create-invoice', async (req, res) => {
         body: JSON.stringify({
           title: invoiceTitle,
           description: invoiceDesc,
-          payload: `${wallpaperId}:${userId}`,
+          payload: `${wallpaperId}:${verifiedUserId}`,
           provider_token: '',
           currency: 'XTR',
           prices: [{
@@ -1552,8 +1553,9 @@ app.all('/api/notification-templates', async (req, res) => {
 
   try {
     if (req.method === 'GET') {
-      const templates = await ensureDefaultTemplates(firebaseDbUrl);
-      return res.status(200).json({ ok: true, templates });
+      // Public reads must be side-effect free.
+      const templates = await fetchTemplates(firebaseDbUrl);
+      return res.status(200).json({ ok: true, templates: templates || {} });
     }
 
     const adminId = requireAdmin(req, res);
