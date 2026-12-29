@@ -2226,6 +2226,10 @@ app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
   }
 });
 
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ ok: true });
+});
+
 app.all('/api/webhook', async (req, res) => {
   const expectedSecret = process.env.WEBHOOK_SECRET;
   if (!expectedSecret) {
