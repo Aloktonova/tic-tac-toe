@@ -9,17 +9,17 @@ const { fulfillStarsPayment } = require('../lib/telegram-stars');
 let firebaseAdminReady = false;
 if (!getApps().length) {
   try {
-    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-      const serviceAccount = JSON.parse(
-        process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-      );
+    const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+      || process.env.FIREBASE_SERVICE_ACCOUNT;
+    if (serviceAccountJson) {
+      const serviceAccount = JSON.parse(serviceAccountJson);
       initializeApp({
         credential: cert(serviceAccount),
         databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://tic-tac-toe-a19ae-default-rtdb.firebaseio.com'
       });
       firebaseAdminReady = true;
     } else {
-      console.warn('[FirebaseAdmin] FIREBASE_SERVICE_ACCOUNT_JSON is not set');
+      console.warn('[FirebaseAdmin] Firebase service-account environment variable is not set');
     }
   } catch (e) {
     console.error('[FirebaseAdmin] Failed to initialize:', e?.message || e);
