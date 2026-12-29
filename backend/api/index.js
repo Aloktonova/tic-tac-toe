@@ -1,22 +1,25 @@
 const express = require('express');
 const crypto = require('crypto');
-const admin = require('firebase-admin');
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getDatabase } = require('firebase-admin/database');
 const rateLimit = require('express-rate-limit');
+const { fulfillStarsPayment } = require('../lib/telegram-stars');
 
 let firebaseAdminReady = false;
-if (!admin.apps.length) {
+if (!getApps().length) {
   try {
-    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-      const serviceAccount = JSON.parse(
-        process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-      );
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
+    const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+      || process.env.FIREBASE_SERVICE_ACCOUNT;
+    if (serviceAccountJson) {
+      const serviceAccount = JSON.parse(serviceAccountJson);
+      initializeApp({
+        credential: cert(serviceAccount),
         databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://tic-tac-toe-a19ae-default-rtdb.firebaseio.com'
       });
       firebaseAdminReady = true;
     } else {
-      console.warn('[FirebaseAdmin] FIREBASE_SERVICE_ACCOUNT_JSON is not set');
+      console.warn('[FirebaseAdmin] Firebase service-account environment variable is not set');
     }
   } catch (e) {
     console.error('[FirebaseAdmin] Failed to initialize:', e?.message || e);
@@ -955,16 +958,24 @@ app.all('/api/check-channel', async (req, res) => {
   }
 
   try {
-    const { userId, telegramId } = req.body || {};
+    const initData = extractTelegramInitData(req);
+    const parsedAuth = parseAndValidateTelegramInitData(initData, BOT_TOKEN);
+    if (!parsedAuth?.user?.id) {
+      return res.status(401).json({ error: 'Valid Telegram initData required' });
+    }
 
-    if (!validateUserId(userId) || !telegramId || !/^\d{1,20}$/.test(String(telegramId))) {
-      return res.status(400).json({
-        error: 'Missing or invalid userId or telegramId'
-      });
+    const verifiedTelegramId = String(parsedAuth.user.id);
+    const { userId, telegramId } = req.body || {};
+    if (
+      !validateUserId(userId)
+      || userId !== verifiedTelegramId
+      || (telegramId !== undefined && String(telegramId) !== verifiedTelegramId)
+    ) {
+      return res.status(403).json({ error: 'Telegram identity does not match the account' });
     }
 
     const response = await fetch(
-      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${encodeURIComponent(CHANNEL_USERNAME)}&user_id=${encodeURIComponent(String(telegramId))}`
+      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${encodeURIComponent(CHANNEL_USERNAME)}&user_id=${encodeURIComponent(verifiedTelegramId)}`
     );
     const data = await response.json();
 
@@ -985,36 +996,28 @@ app.all('/api/check-channel', async (req, res) => {
       });
     }
 
-    const achievementRes = await fetch(
-      `${FIREBASE_DATABASE_URL}/users/${userId}/achievements/join_channel.json`
-    );
-    if (!achievementRes.ok) {
-      throw new Error('Failed to read achievement state');
-    }
+    const achievementUrl = `${FIREBASE_DATABASE_URL}/users/${encodeURIComponent(userId)}/achievements/join_channel.json`;
+    const achievementRes = await fetch(achievementUrl, {
+      headers: { 'X-Firebase-ETag': 'true' }
+    });
+    if (!achievementRes.ok) throw new Error('Failed to read achievement state');
     const achievementData = await achievementRes.json();
     if (achievementData?.claimed) {
-      return res.status(200).json({
-        isMember: true,
-        coinsAwarded: 0,
-        alreadyClaimed: true
-      });
+      return res.status(200).json({ isMember: true, coinsAwarded: 0, alreadyClaimed: true });
     }
 
-    const markClaimedRes = await fetch(
-      `${FIREBASE_DATABASE_URL}/users/${userId}/achievements/join_channel.json`,
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          claimed: true,
-          claimedAt: Date.now(),
-          pendingReward: true
-        })
-      }
-    );
-    if (!markClaimedRes.ok) {
-      throw new Error('Failed to mark achievement claimed');
+    // Compare-and-set prevents simultaneous requests from claiming twice.
+    const achievementEtag = achievementRes.headers.get('etag');
+    if (!achievementEtag) throw new Error('Missing Firebase ETag for reward claim');
+    const markClaimedRes = await fetch(achievementUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'If-Match': achievementEtag },
+      body: JSON.stringify({ claimed: true, claimedAt: Date.now(), pendingReward: true })
+    });
+    if (markClaimedRes.status === 412) {
+      return res.status(200).json({ isMember: true, coinsAwarded: 0, alreadyClaimed: true });
     }
+    if (!markClaimedRes.ok) throw new Error('Failed to claim achievement');
 
     try {
       await addCoinsAtomic(
@@ -1126,25 +1129,26 @@ app.all('/api/create-invoice', async (req, res) => {
   }
 
   try {
-    const { wallpaperId, userId } = req.body || {};
-
-    if (!validateProductId(wallpaperId, PRODUCTS)) {
-      return res.status(400).json({
-        error: 'Invalid product ID'
-      });
+    const initData = extractTelegramInitData(req);
+    const parsedAuth = parseAndValidateTelegramInitData(initData, BOT_TOKEN);
+    if (!parsedAuth?.user?.id) {
+      return res.status(401).json({ error: 'Valid Telegram initData required' });
     }
 
-    if (!validateUserId(userId)) {
-      return res.status(400).json({
-        error: 'Invalid user ID'
-      });
+    const verifiedUserId = String(parsedAuth.user.id);
+    const { wallpaperId, userId } = req.body || {};
+    if (!validateProductId(wallpaperId, PRODUCTS)) {
+      return res.status(400).json({ error: 'Invalid product ID' });
+    }
+    if (userId !== undefined && String(userId) !== verifiedUserId) {
+      return res.status(403).json({ error: 'Telegram identity does not match the account' });
     }
 
     const product = PRODUCTS[wallpaperId];
 
     const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
     const now = Date.now();
-    const userKey = userId + '_' + clientIp;
+    const userKey = verifiedUserId + '_' + clientIp;
     const userLog = requestLog.get(userKey) || [];
     const recentRequests = userLog.filter(
       t => now - t < RATE_LIMIT_WINDOW_MS
@@ -1184,7 +1188,7 @@ app.all('/api/create-invoice', async (req, res) => {
         body: JSON.stringify({
           title: invoiceTitle,
           description: invoiceDesc,
-          payload: `${wallpaperId}:${userId}`,
+          payload: `${wallpaperId}:${verifiedUserId}`,
           provider_token: '',
           currency: 'XTR',
           prices: [{
@@ -1552,8 +1556,9 @@ app.all('/api/notification-templates', async (req, res) => {
 
   try {
     if (req.method === 'GET') {
-      const templates = await ensureDefaultTemplates(firebaseDbUrl);
-      return res.status(200).json({ ok: true, templates });
+      // Public reads must be side-effect free.
+      const templates = await fetchTemplates(firebaseDbUrl);
+      return res.status(200).json({ ok: true, templates: templates || {} });
     }
 
     const adminId = requireAdmin(req, res);
@@ -2213,7 +2218,7 @@ app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
     return res.status(403).json({ error: 'Telegram user ID mismatch' });
   }
   try {
-    const token = await admin.auth().createCustomToken(verifiedUid);
+    const token = await getAuth().createCustomToken(verifiedUid);
     return res.json({ token, uid: verifiedUid });
   } catch (e) {
     console.error('createCustomToken error:', e?.message || e);
@@ -2222,25 +2227,33 @@ app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
 });
 
 app.all('/api/webhook', async (req, res) => {
-  const secret = req.headers[SECRET_TOKEN_HEADER];
   const expectedSecret = process.env.WEBHOOK_SECRET;
+  if (!expectedSecret) {
+    logSecurely('webhook-not-configured', { reason: 'WEBHOOK_SECRET is missing' });
+    return res.status(503).json({ error: 'Payment webhook is not configured' });
+  }
+
+  const suppliedSecret = req.headers[SECRET_TOKEN_HEADER];
   if (
-    !expectedSecret
-    || !secret
-    || typeof secret !== 'string'
-    || !timingSafeStringEqual(secret, expectedSecret)
+    !suppliedSecret
+    || typeof suppliedSecret !== 'string'
+    || !timingSafeStringEqual(suppliedSecret, expectedSecret)
   ) {
-    return res.status(401).json({
-      error: 'Unauthorized'
-    });
+    return res.status(401).json({ error: 'Unauthorized' });
   }
 
   if (req.method !== 'POST') {
-    return res.status(200).end();
+    return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const BOT_TOKEN = getBotToken();
-  const FIREBASE_DATABASE_URL = firebaseBase(process.env.FIREBASE_DATABASE_URL);
+  const botToken = getBotToken();
+  if (!botToken || !firebaseAdminReady) {
+    logSecurely('webhook-not-ready', {
+      hasBotToken: Boolean(botToken),
+      firebaseAdminReady
+    });
+    return res.status(503).json({ error: 'Payment fulfillment service unavailable' });
+  }
 
   try {
     const update = req.body || {};
@@ -2250,43 +2263,70 @@ app.all('/api/webhook', async (req, res) => {
     });
 
     if (update.pre_checkout_query) {
-      const pcq = update.pre_checkout_query;
-      const parsed = parseInvoicePayload(pcq.invoice_payload);
+      const query = update.pre_checkout_query;
+      const parsed = parseInvoicePayload(query.invoice_payload);
       const product = parsed ? PRODUCTS[parsed.productId] : null;
-      const fromId = pcq.from?.id !== undefined ? String(pcq.from.id) : '';
+      const fromId = query.from?.id !== undefined ? String(query.from.id) : '';
       const isValidOrder = Boolean(
-        parsed
+        query.id
+        && fromId
+        && parsed
         && product
-        && pcq.currency === 'XTR'
-        && Number(pcq.total_amount) === product.price
-        && (!fromId || parsed.userId === fromId)
+        && parsed.userId === fromId
+        && query.currency === 'XTR'
+        && Number.isSafeInteger(Number(query.total_amount))
+        && Number(query.total_amount) === product.price
       );
 
-      await fetch(
-        `https://api.telegram.org/bot${BOT_TOKEN}/answerPreCheckoutQuery`,
+      const answerResponse = await fetch(
+        `https://api.telegram.org/bot${botToken}/answerPreCheckoutQuery`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
             isValidOrder
-              ? { pre_checkout_query_id: pcq.id, ok: true }
-              : { pre_checkout_query_id: pcq.id, ok: false, error_message: 'Invalid order details. Please try again.' }
+              ? { pre_checkout_query_id: query.id, ok: true }
+              : {
+                  pre_checkout_query_id: query.id,
+                  ok: false,
+                  error_message: 'Invalid order details. Please try again.'
+                }
           )
         }
       );
+      const answerData = await answerResponse.json().catch(() => ({}));
+      if (!answerResponse.ok || answerData.ok !== true) {
+        logSecurely('webhook-precheckout-answer-failed', {
+          httpStatus: answerResponse.status,
+          telegramOk: answerData.ok === true
+        });
+        return res.status(502).json({ error: 'Could not acknowledge payment checkout' });
+      }
 
-      return res.status(200).json({ ok: true });
+      return res.status(200).json({ ok: true, accepted: isValidOrder });
     }
 
     if (update.message?.successful_payment) {
       const payment = update.message.successful_payment;
       const chargeId = String(payment.telegram_payment_charge_id || '').trim();
       const parsed = parseInvoicePayload(payment.invoice_payload);
-      const fromId = update.message.from?.id !== undefined ? String(update.message.from.id) : '';
+      const fromId = update.message.from?.id !== undefined
+        ? String(update.message.from.id)
+        : '';
+      const amount = Number(payment.total_amount);
 
-      if (!parsed || !chargeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chargeId)) {
-        logSecurely('webhook-payment-invalid-payload', { hasChargeId: Boolean(chargeId) });
-        return res.status(200).json({ ok: true });
+      if (
+        !parsed
+        || !chargeId
+        || !/^[a-zA-Z0-9_-]{1,128}$/.test(chargeId)
+        || !fromId
+        || parsed.userId !== fromId
+      ) {
+        logSecurely('webhook-payment-invalid-payload', {
+          hasChargeId: Boolean(chargeId),
+          hasTelegramUser: Boolean(fromId)
+        });
+        return res.status(200).json({ ok: true, ignored: true });
       }
 
       const { productId, userId } = parsed;
@@ -2294,111 +2334,48 @@ app.all('/api/webhook', async (req, res) => {
       if (
         !product
         || payment.currency !== 'XTR'
-        || Number(payment.total_amount) !== product.price
-        || (fromId && userId !== fromId)
+        || !Number.isSafeInteger(amount)
+        || amount !== product.price
       ) {
-        logSecurely('webhook-payment-validation-failed', { productId, currency: payment.currency });
-        return res.status(200).json({ ok: true });
+        logSecurely('webhook-payment-validation-failed', {
+          productId,
+          currency: payment.currency,
+          amountValid: Number.isSafeInteger(amount) && amount === product?.price
+        });
+        return res.status(200).json({ ok: true, ignored: true });
       }
 
-      if (!FIREBASE_DATABASE_URL) {
-        return res.status(500).json({ error: 'Database not configured' });
-      }
+      const result = await fulfillStarsPayment({
+        database: getDatabase(),
+        chargeId,
+        userId,
+        productId,
+        productName: product.name,
+        amount,
+        isWallpaper: WALLPAPER_IDS.includes(productId)
+      });
 
-      // Idempotency check: prevent duplicate fulfillment on Telegram retries
-      const existingRes = await fetch(
-        `${FIREBASE_DATABASE_URL}/payments/${encodeURIComponent(chargeId)}.json`
-      );
-      if (!existingRes.ok) {
-        return res.status(500).json({ error: 'Database read failed' });
+      if (result.status === 'processing') {
+        // Ask Telegram to retry rather than acknowledging a concurrent worker
+        // that still owns the short processing lease.
+        return res.status(503).json({ error: 'Payment is being processed; retry delivery' });
       }
-      const existingPayment = await existingRes.json();
-      if (existingPayment) {
+      if (result.status === 'conflict') {
+        logSecurely('webhook-payment-charge-conflict', { productId });
+        return res.status(200).json({ ok: true, ignored: true });
+      }
+      if (result.status === 'duplicate') {
         logSecurely('webhook-payment-duplicate', { productId });
         return res.status(200).json({ ok: true, duplicate: true });
-      }
-
-      const encodedUser = encodeURIComponent(userId);
-      const encodedProduct = encodeURIComponent(productId);
-
-      if (WALLPAPER_IDS.includes(productId)) {
-        const fbRes = await fetch(
-          `${FIREBASE_DATABASE_URL}/users/${encodedUser}/unlockedWallpapers/${encodedProduct}.json`,
-          {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: 'true'
-          }
-        );
-        if (!fbRes.ok) {
-          throw new Error(`Failed to unlock wallpaper: HTTP ${fbRes.status}`);
-        }
-      } else {
-        const itemRes = await fetch(
-          `${FIREBASE_DATABASE_URL}/users/${encodedUser}/ownedItems/${encodedProduct}.json`,
-          {
-            method: 'PUT',
-            body: 'true',
-            headers: { 'Content-Type': 'application/json' }
-          }
-        );
-        if (!itemRes.ok) {
-          throw new Error(`Failed to grant item: HTTP ${itemRes.status}`);
-        }
-
-        if (productId === 'xp_boost_week') {
-          const expiry = Date.now() + 7 * 24 * 60 * 60 * 1000;
-          const xpRes = await fetch(
-            `${FIREBASE_DATABASE_URL}/users/${encodedUser}/xpBoostExpiry.json`,
-            {
-              method: 'PUT',
-              body: String(expiry),
-              headers: { 'Content-Type': 'application/json' }
-            }
-          );
-          if (!xpRes.ok) {
-            throw new Error(`Failed to set XP boost: HTTP ${xpRes.status}`);
-          }
-        } else if (productId === 'badge_champion') {
-          await fetch(
-            `${FIREBASE_DATABASE_URL}/users/${encodedUser}/badges/champion.json`,
-            {
-              method: 'PUT',
-              body: 'true',
-              headers: { 'Content-Type': 'application/json' }
-            }
-          );
-        }
-      }
-
-      const payRes = await fetch(
-        `${FIREBASE_DATABASE_URL}/payments/${encodeURIComponent(chargeId)}.json`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId,
-            productId,
-            wallpaperId: productId,
-            amount: payment.total_amount,
-            currency: 'XTR',
-            timestamp: Date.now(),
-            chargeId
-          })
-        }
-      );
-      if (!payRes.ok) {
-        throw new Error(`Failed to record payment: HTTP ${payRes.status}`);
       }
 
       logSecurely('webhook-payment-fulfilled', { productId });
       return res.status(200).json({ ok: true });
     }
 
-    return res.status(200).json({ ok: true });
-
-  } catch (e) {
-    console.error('Webhook error:', e?.message || e);
+    return res.status(200).json({ ok: true, ignored: true });
+  } catch (error) {
+    console.error('Webhook fulfillment error:', error?.message || error);
     return res.status(500).json({ error: 'Temporary fulfillment error' });
   }
 });

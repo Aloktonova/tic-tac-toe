@@ -1,0 +1,56 @@
+name: Patch backend dependencies
+
+on:
+  push:
+    branches:
+      - codex/premium-telegram-platform
+    paths:
+      - backend/package.json
+      - backend/package-lock.json
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install and patch backend dependencies
+        working-directory: backend
+        run: |
+          npm install
+          npm audit fix || true
+      - name: Validate backend source and payment tests
+        working-directory: backend
+        run: |
+          node --check api/index.js
+          node --check lib/telegram-stars.js
+          npm test
+      - name: Require a clean dependency audit
+        working-directory: backend
+        shell: bash
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node -e "const a=require('/tmp/npm-audit.json'); const v=a.metadata?.vulnerabilities||{}; console.log(JSON.stringify(v)); if ((v.total||0)>0) process.exit(1)"
+      - name: Commit reviewed lockfile update
+        shell: bash
+        run: |
+          if git diff --quiet -- backend/package.json backend/package-lock.json; then
+            echo "No dependency changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/package.json backend/package-lock.json
+          git commit -m "fix(deps): patch backend security advisories"
+          git fetch origin codex/premium-telegram-platform
+          git rebase origin/codex/premium-telegram-platform
+          git push

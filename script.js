@@ -3590,8 +3590,10 @@ async function purchaseWallpaper(wallpaper) {
           (status) => {
             console.log("Payment status:", status);
             if (status === "paid") {
-              handlePurchaseSuccess(wallpaper.id);
-              showToast("Wallpaper unlocked!");
+              confirmStarsWallpaperFulfillment(wallpaper.id).catch((error) => {
+                console.warn("[Stars] Fulfillment confirmation pending:", error);
+                showToast("Payment received. Your wallpaper will appear after verification.");
+              });
             } else if (status === "cancelled") {
               showToast("Purchase cancelled");
             } else if (status === "failed") {
@@ -3631,6 +3633,26 @@ async function unlockWallpaper(id) {
   }
   applyWallpaper(id);
   renderWallpaperPicker();
+}
+
+async function confirmStarsWallpaperFulfillment(id) {
+  const uid = ensureNormalizedUserId();
+  if (!uid || !db) throw new Error("Account or database unavailable");
+
+  // Telegram's invoice callback is not the entitlement authority. The webhook
+  // writes the entitlement after verifying the successful_payment update.
+  const snapshot = await db.ref("users/" + uid + "/unlockedWallpapers/" + id).once("value");
+  if (snapshot.val() !== true) {
+    showToast("Payment received. Verifying your unlock…");
+    throw new Error("Server fulfillment is not visible yet");
+  }
+
+  if (!purchasedWallpapers.includes(id)) purchasedWallpapers.push(id);
+  applyWallpaper(id);
+  renderWallpaperPicker();
+  showToast("Wallpaper unlocked!");
+  closeWallpaperPreview();
+  closePurchaseModal();
 }
 
 async function handlePurchaseSuccess(id) {
@@ -5678,16 +5700,21 @@ async function buyWithStars(itemId) {
       return;
     }
 
-    tgApp.openInvoice(data.invoiceLink, (status) => {
+    tgApp.openInvoice(data.invoiceLink, async (status) => {
       if (status === "paid") {
-        ownedItems.add(itemId);
-        if (uid && db) {
-          db.ref("users/" + uid + "/ownedItems/" + itemId)
-            .set(true).catch(() => {});
+        // The Telegram client callback is not proof of fulfillment. Wait for
+        // the signed-payment webhook to persist the entitlement in Firebase.
+        const entitlement = uid && db
+          ? await db.ref("users/" + uid + "/ownedItems/" + itemId).once("value")
+          : null;
+        if (entitlement?.val() === true) {
+          ownedItems.add(itemId);
+          activateItem(itemId);
+          showToast(item.name + " unlocked!");
+          renderStore();
+        } else {
+          showToast("Payment received. Your item will appear after verification.");
         }
-        activateItem(itemId);
-        showToast(item.name + " unlocked!");
-        renderStore();
       } else if (status === "cancelled") {
         showToast("Purchase cancelled");
       } else if (status === "failed") {
