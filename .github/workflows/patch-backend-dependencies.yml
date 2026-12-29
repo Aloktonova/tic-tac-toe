@@ -51,4 +51,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add backend/package.json backend/package-lock.json
           git commit -m "fix(deps): patch backend security advisories"
+          git fetch origin codex/premium-telegram-platform
+          git rebase origin/codex/premium-telegram-platform
           git push
