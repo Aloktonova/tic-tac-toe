@@ -2,11 +2,14 @@
   "name": "tictactoe-backend",
   "version": "1.0.0",
   "engines": {
-    "node": "20.x"
+    "node": "26.x"
   },
   "dependencies": {
     "express": "^4.21.2",
     "express-rate-limit": "^7.4.1",
     "firebase-admin": "^12.7.0"
+  },
+  "scripts": {
+    "test": "node --test"
   }
 }
