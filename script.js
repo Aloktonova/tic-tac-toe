@@ -848,6 +848,8 @@ let currentUser = {
 // Game state
 let gameMode    = null; // 'ai' | 'online'
 let aiDifficulty = 'medium';
+let botDifficulty = 'medium';
+let aiTurnTimer  = null;
 let board        = Array(9).fill('');
 let lastRenderedBoard = Array(9).fill('');
 let currentTurn  = 'X';
@@ -915,83 +917,111 @@ let hasJoinedCurrentTournament = false;
 let tournamentJoinInProgress = false; // PHASE 2: Prevent concurrent join attempts
 let tournamentEndHandledForId = null;
 
+function getFirstGrapheme(str) {
+  const trimmed = String(str || '').trim();
+  if (!trimmed) return 'P';
+  const chars = Array.from(trimmed);
+  return chars[0] ? chars[0].toUpperCase() : 'P';
+}
+
 /* ===== TRANSLATIONS ===== */
 const TRANSLATIONS = {
   en: {
-    home: 'Home', battle: 'Battle', leaderboard: 'Leaderboard', settings: 'Settings',
+    home: 'Home', battle: 'Battle', store: 'Store', leaderboard: 'Leaderboard', settings: 'Settings',
     playAI: 'Play with Computer', playFriends: 'Play with Friends',
     yourTurn: 'Your Turn', aiThinking: 'Computer is thinking...',
     waitingFriend: 'Waiting for friend...', opponentTurn: "Opponent's Turn",
     cancelBattle: 'Cancel', cancelWait: 'Cancel',
     searchingOpponent: 'Searching for opponent...',
     yourName: 'Your Name', language: 'Language', backToHome: 'Back to Home',
-    leaderboardTitle: 'Leaderboard', msgPlaceholder: 'Message...',
+    save: 'Save', level: 'Level', wins: 'Wins', losses: 'Losses', draws: 'Draws',
+    wallpaper: 'Wallpaper', soundTitle: '🔊 Sound & Music', bgMusic: 'Background Music',
+    sfx: 'Sound Effects', masterVol: 'Master Volume', musicVol: 'Music Volume',
+    playAgain: 'Play Again', leaderboardTitle: 'Leaderboard', msgPlaceholder: 'Message...',
     shareLink: 'Share Link', send: 'Send', nameInputPlaceholder: 'Enter your name'
   },
   ru: {
-    home: 'Главная', battle: 'Битва', leaderboard: 'Рейтинг', settings: 'Настройки',
+    home: 'Главная', battle: 'Битва', store: 'Магазин', leaderboard: 'Рейтинг', settings: 'Настройки',
     playAI: 'Против компьютера', playFriends: 'Играть с другом',
     yourTurn: 'Ваш ход', aiThinking: 'Компьютер думает...',
     waitingFriend: 'Ожидание друга...', opponentTurn: 'Ход соперника',
     cancelBattle: 'Отмена', cancelWait: 'Отмена',
     searchingOpponent: 'Поиск соперника...',
     yourName: 'Ваше имя', language: 'Язык', backToHome: 'На главную',
-    leaderboardTitle: 'Рейтинг', msgPlaceholder: 'Сообщение...',
+    save: 'Сохранить', level: 'Уровень', wins: 'Победы', losses: 'Поражения', draws: 'Ничьи',
+    wallpaper: 'Обои', soundTitle: '🔊 Звук и музыка', bgMusic: 'Фоновая музыка',
+    sfx: 'Звуковые эффекты', masterVol: 'Общая громкость', musicVol: 'Громкость музыки',
+    playAgain: 'Играть снова', leaderboardTitle: 'Рейтинг', msgPlaceholder: 'Сообщение...',
     shareLink: 'Поделиться', send: 'Отправить', nameInputPlaceholder: 'Введите имя'
   },
   es: {
-    home: 'Inicio', battle: 'Batalla', leaderboard: 'Clasificación', settings: 'Ajustes',
+    home: 'Inicio', battle: 'Batalla', store: 'Tienda', leaderboard: 'Clasificación', settings: 'Ajustes',
     playAI: 'Jugar con la IA', playFriends: 'Jugar con amigos',
     yourTurn: 'Tu turno', aiThinking: 'La computadora está pensando...',
     waitingFriend: 'Esperando al amigo...', opponentTurn: 'Turno del rival',
     cancelBattle: 'Cancelar', cancelWait: 'Cancelar',
     searchingOpponent: 'Buscando rival...',
     yourName: 'Tu nombre', language: 'Idioma', backToHome: 'Volver al inicio',
-    leaderboardTitle: 'Clasificación', msgPlaceholder: 'Mensaje...',
+    save: 'Guardar', level: 'Nivel', wins: 'Victorias', losses: 'Derrotas', draws: 'Empates',
+    wallpaper: 'Fondo', soundTitle: '🔊 Sonido y música', bgMusic: 'Música de fondo',
+    sfx: 'Efectos de sonido', masterVol: 'Volumen maestro', musicVol: 'Volumen de música',
+    playAgain: 'Jugar de nuevo', leaderboardTitle: 'Clasificación', msgPlaceholder: 'Mensaje...',
     shareLink: 'Compartir enlace', send: 'Enviar', nameInputPlaceholder: 'Ingresa tu nombre'
   },
   fr: {
-    home: 'Accueil', battle: 'Bataille', leaderboard: 'Classement', settings: 'Paramètres',
+    home: 'Accueil', battle: 'Bataille', store: 'Boutique', leaderboard: 'Classement', settings: 'Paramètres',
     playAI: "Jouer contre l'IA", playFriends: 'Jouer avec des amis',
     yourTurn: 'Votre tour', aiThinking: "L'ordinateur réfléchit...",
     waitingFriend: "En attente de l'ami...", opponentTurn: "Tour de l'adversaire",
     cancelBattle: 'Annuler', cancelWait: 'Annuler',
     searchingOpponent: "Recherche d'adversaire...",
     yourName: 'Votre nom', language: 'Langue', backToHome: "Retour à l'accueil",
-    leaderboardTitle: 'Classement', msgPlaceholder: 'Message...',
+    save: 'Enregistrer', level: 'Niveau', wins: 'Victoires', losses: 'Défaites', draws: 'Nuls',
+    wallpaper: "Fond d'écran", soundTitle: '🔊 Son et musique', bgMusic: 'Musique de fond',
+    sfx: 'Effets sonores', masterVol: 'Volume principal', musicVol: 'Volume musique',
+    playAgain: 'Rejouer', leaderboardTitle: 'Classement', msgPlaceholder: 'Message...',
     shareLink: 'Partager le lien', send: 'Envoyer', nameInputPlaceholder: 'Entrez votre nom'
   },
   de: {
-    home: 'Startseite', battle: 'Kampf', leaderboard: 'Rangliste', settings: 'Einstellungen',
+    home: 'Startseite', battle: 'Kampf', store: 'Shop', leaderboard: 'Rangliste', settings: 'Einstellungen',
     playAI: 'Gegen KI spielen', playFriends: 'Mit Freunden spielen',
     yourTurn: 'Dein Zug', aiThinking: 'Computer denkt...',
     waitingFriend: 'Warte auf Freund...', opponentTurn: 'Zug des Gegners',
     cancelBattle: 'Abbrechen', cancelWait: 'Abbrechen',
     searchingOpponent: 'Suche Gegner...',
     yourName: 'Dein Name', language: 'Sprache', backToHome: 'Zur Startseite',
-    leaderboardTitle: 'Rangliste', msgPlaceholder: 'Nachricht...',
+    save: 'Speichern', level: 'Level', wins: 'Siege', losses: 'Niederlagen', draws: 'Unentschieden',
+    wallpaper: 'Hintergrund', soundTitle: '🔊 Ton & Musik', bgMusic: 'Hintergrundmusik',
+    sfx: 'Soundeffekte', masterVol: 'Gesamtlautstärke', musicVol: 'Musiklautstärke',
+    playAgain: 'Nochmal spielen', leaderboardTitle: 'Rangliste', msgPlaceholder: 'Nachricht...',
     shareLink: 'Link teilen', send: 'Senden', nameInputPlaceholder: 'Namen eingeben'
   },
   ar: {
-    home: 'الرئيسية', battle: 'معركة', leaderboard: 'المتصدرون', settings: 'الإعدادات',
+    home: 'الرئيسية', battle: 'معركة', store: 'المتجر', leaderboard: 'المتصدرون', settings: 'الإعدادات',
     playAI: 'العب مع الكمبيوتر', playFriends: 'العب مع أصدقاء',
     yourTurn: 'دورك', aiThinking: 'الكمبيوتر يفكر...',
     waitingFriend: 'بانتظار الصديق...', opponentTurn: 'دور الخصم',
     cancelBattle: 'إلغاء', cancelWait: 'إلغاء',
     searchingOpponent: 'البحث عن خصم...',
     yourName: 'اسمك', language: 'اللغة', backToHome: 'العودة للرئيسية',
-    leaderboardTitle: 'المتصدرون', msgPlaceholder: 'رسالة...',
+    save: 'حفظ', level: 'المستوى', wins: 'فوز', losses: 'خسارة', draws: 'تعادل',
+    wallpaper: 'الخلفية', soundTitle: '🔊 الصوت والموسيقى', bgMusic: 'موسيقى الخلفية',
+    sfx: 'المؤثرات الصوتية', masterVol: 'مستوى الصوت', musicVol: 'صوت الموسيقى',
+    playAgain: 'العب مرة أخرى', leaderboardTitle: 'المتصدرون', msgPlaceholder: 'رسالة...',
     shareLink: 'مشاركة الرابط', send: 'إرسال', nameInputPlaceholder: 'أدخل اسمك'
   },
   zh: {
-    home: '首页', battle: '对战', leaderboard: '排行榜', settings: '设置',
+    home: '首页', battle: '对战', store: '商店', leaderboard: '排行榜', settings: '设置',
     playAI: '与电脑对战', playFriends: '与朋友对战',
     yourTurn: '你的回合', aiThinking: '电脑思考中...',
     waitingFriend: '等待朋友...', opponentTurn: '对手回合',
     cancelBattle: '取消', cancelWait: '取消',
     searchingOpponent: '正在寻找对手...',
     yourName: '您的名字', language: '语言', backToHome: '返回首页',
-    leaderboardTitle: '排行榜', msgPlaceholder: '消息...',
+    save: '保存', level: '等级', wins: '胜', losses: '负', draws: '平',
+    wallpaper: '壁纸', soundTitle: '🔊 音效与音乐', bgMusic: '背景音乐',
+    sfx: '音效', masterVol: '主音量', musicVol: '音乐音量',
+    playAgain: '再玩一次', leaderboardTitle: '排行榜', msgPlaceholder: '消息...',
     shareLink: '分享链接', send: '发送', nameInputPlaceholder: '输入您的名字'
   }
 };
@@ -1041,12 +1071,12 @@ function initTelegram() {
       // PHASE 7: Handle back button for navigation
       if (tg.BackButton) {
         tg.BackButton.onClick(() => {
-          const backBtn = document.querySelector('.back-btn:not(.hidden)');
+          const backBtn = document.querySelector('.screen.active .back-btn:not(.hidden)');
           if (backBtn) {
             backBtn.click();
           } else {
-            // Default: go to home screen
             showScreen('home');
+            setBottomNavActive('home');
           }
         });
       }
@@ -1102,6 +1132,7 @@ function applyTranslations() {
   // Nav labels (all instances in every screen)
   document.querySelectorAll('.nav-btn[data-screen="home"] .nav-label').forEach(el => { el.textContent = t.home; });
   document.querySelectorAll('.nav-btn[data-screen="battle"] .nav-label').forEach(el => { el.textContent = t.battle; });
+  document.querySelectorAll('.nav-btn[data-screen="store"] .nav-label').forEach(el => { el.textContent = t.store; });
   document.querySelectorAll('.nav-btn[data-screen="leaderboard"] .nav-label').forEach(el => { el.textContent = t.leaderboard; });
   document.querySelectorAll('.nav-btn[data-screen="settings"] .nav-label').forEach(el => { el.textContent = t.settings; });
 
@@ -1124,10 +1155,38 @@ function applyTranslations() {
   // Settings modal labels
   const yourNameLabel = document.querySelector('label[for="settings-name-input"]');
   if (yourNameLabel) yourNameLabel.textContent = t.yourName;
+  const saveBtn = document.getElementById('btn-save-name');
+  if (saveBtn) saveBtn.textContent = t.save;
   const langLabel = document.querySelector('label[for="settings-language"]');
   if (langLabel) langLabel.textContent = t.language;
   const settingsHomeBtn = document.getElementById('btn-settings-home');
   if (settingsHomeBtn) settingsHomeBtn.textContent = t.backToHome;
+
+  // Settings stats & wallpaper labels
+  const settingsModal = document.getElementById('screen-settings');
+  if (settingsModal) {
+    const statLabels = settingsModal.querySelectorAll('.stat-box .stat-label');
+    if (statLabels[0]) statLabels[0].textContent = t.wins;
+    if (statLabels[1]) statLabels[1].textContent = t.losses;
+    if (statLabels[2]) statLabels[2].textContent = t.draws;
+    const wpLabel = settingsModal.querySelectorAll('.settings-label');
+    wpLabel.forEach(lbl => {
+      if (!lbl.getAttribute('for') && lbl.textContent.trim().toLowerCase().includes('wallpaper') || lbl.dataset.i18nKey === 'wallpaper') {
+        lbl.dataset.i18nKey = 'wallpaper';
+        lbl.textContent = t.wallpaper;
+      }
+    });
+    const xpLevelSpan = document.getElementById('settings-level')?.parentElement;
+    if (xpLevelSpan && xpLevelSpan.firstChild && xpLevelSpan.firstChild.nodeType === Node.TEXT_NODE) {
+      xpLevelSpan.firstChild.textContent = t.level + ' ';
+    }
+  }
+
+  // Sound & Music labels (injected by animations.js)
+  document.querySelectorAll('[data-i18n-sound]').forEach(el => {
+    const key = el.getAttribute('data-i18n-sound');
+    if (t[key]) el.textContent = t[key];
+  });
 
   // Input placeholders
   const nameInput = document.getElementById('settings-name-input');
@@ -1140,6 +1199,8 @@ function applyTranslations() {
   if (inviteBtn) inviteBtn.textContent = t.shareLink;
   const sendBtn = document.getElementById('btn-send-chat');
   if (sendBtn) sendBtn.textContent = t.send;
+  const playAgainBtn = document.getElementById('btn-play-again');
+  if (playAgainBtn) playAgainBtn.textContent = t.playAgain;
 }
 
 /* ===== LANGUAGE HELPERS ===== */
@@ -1226,36 +1287,47 @@ async function loadUserLanguage() {
 /* ===== SHARE GAME LINK ===== */
 function buildInviteLink(roomId) {
   const startParam = 'room_' + roomId;
-  return 'https://t.me/Tictocgame22_bot/Play'
+  return 'https://t.me/' + REFERRAL_BOT_USERNAME + '/' + TELEGRAM_MINI_APP_NAME
     + '?startapp=' + startParam;
 }
 
-function shareGameLink(rId) {
-  const url = buildInviteLink(rId);
-  const text = 'Join my Tic Tac Toe game! Can you beat me? 🎮';
-  const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text);
+function buildBrowserRoomUrl(roomId) {
+  return window.location.origin + window.location.pathname + '#room=' + encodeURIComponent(roomId);
+}
 
-  // PHASE 7: Add haptic feedback on share
+function shareGameLink(rId) {
+  const tg = window.Telegram?.WebApp;
+  const tgUrl = buildInviteLink(rId);
+  const text = 'Join my Tic Tac Toe game! Can you beat me? 🎮';
+  const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(tgUrl) + '&text=' + encodeURIComponent(text);
+
   triggerHaptic('light');
-  
-  if (window.Telegram?.WebApp?.openTelegramLink) {
-    window.Telegram.WebApp.openTelegramLink(shareUrl);
+
+  if (tg && tg.initData && tg.openTelegramLink) {
+    tg.openTelegramLink(shareUrl);
+    return;
+  }
+
+  const fallbackUrl = buildBrowserRoomUrl(rId);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(fallbackUrl)
+      .then(() => showToast('Room invite link copied!'))
+      .catch(() => showToast('Share room link: ' + fallbackUrl));
   } else {
-    window.open(shareUrl, '_blank');
+    showToast('Room link ready: #room=' + rId);
   }
 }
 
 /* ===== DEVELOPER TELEGRAM ===== */
 function openDeveloperTelegram() {
   const url = 'https://t.me/alokmaurya22';
-  
-  // PHASE 7: Add haptic feedback on link click
+
   triggerHaptic('light');
-  
-  if (window.Telegram?.WebApp?.openTelegramLink) {
+
+  if (window.Telegram?.WebApp?.initData && window.Telegram?.WebApp?.openTelegramLink) {
     window.Telegram.WebApp.openTelegramLink(url);
   } else {
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
 
@@ -1276,12 +1348,11 @@ function getCountryFlag(countryValue) {
     'Portugal': 'PT', 'Greece': 'GR'
   };
 
-  const code = nameToCode[countryValue] || countryValue.toUpperCase().slice(0, 2);
-  if (code.length < 2) return '';
+  const code = (nameToCode[countryValue] || String(countryValue)).toUpperCase().slice(0, 2);
+  if (!/^[A-Z]{2}$/.test(code)) return '';
 
-  // Convert A-Z to regional indicator symbols (🇦-🇿):
   // Unicode regional indicator A = 0x1F1E6 = 127462, ASCII 'A' = 65, offset = 127397
-  return code.toUpperCase().replace(/./g, c => String.fromCodePoint(127397 + c.charCodeAt(0)));
+  return code.replace(/./g, c => String.fromCodePoint(127397 + c.charCodeAt(0)));
 }
 
 /* ===== USER IDENTITY ===== */
@@ -1314,15 +1385,17 @@ async function identifyUser() {
     const snap = await db.ref('users/' + currentUser.id).once('value');
     if (snap.exists()) {
       const d = snap.val();
-      currentUser.xp             = d.xp             || 0;
-      currentUser.wins           = d.wins            || 0;
-      currentUser.losses         = d.losses          || 0;
-      currentUser.draws          = d.draws           || 0;
-      currentUser.games          = d.games           || 0;
-      currentUser.xpBoostExpiry  = d.xpBoostExpiry   || 0;
-      currentUser.country        = d.country         || '';
-      userCoins                  = d.coins           || 0;
-      userReferralCount          = d.referralCount   || 0;
+      currentUser.xp             = d.xp             ?? 0;
+      currentUser.wins           = d.wins           ?? 0;
+      currentUser.losses         = d.losses         ?? 0;
+      currentUser.draws          = d.draws          ?? 0;
+      currentUser.games          = d.games          ?? 0;
+      currentUser.current_streak = d.current_streak ?? 0;
+      currentUser.best_streak    = d.best_streak    ?? 0;
+      currentUser.xpBoostExpiry  = d.xpBoostExpiry  ?? 0;
+      currentUser.country        = d.country        || '';
+      userCoins                  = d.coins          ?? 0;
+      userReferralCount          = d.referralCount  ?? 0;
 
       // Load owned store items
       const ownedData = d.ownedItems || {};
@@ -1358,11 +1431,12 @@ async function identifyUser() {
       purchasedWallpapers = Object.keys(wpData).filter(k => wpData[k] === true);
 
       // Load per-user selected wallpaper from Firebase (fallback to localStorage then 'none')
-      if (d.selectedWallpaper) {
+      if (d.selectedWallpaper && isWallpaperUnlocked(d.selectedWallpaper)) {
         currentWallpaper = d.selectedWallpaper;
       } else {
         try {
-          currentWallpaper = localStorage.getItem(WALLPAPER_STORAGE_KEY) || 'none';
+          const localWp = localStorage.getItem(WALLPAPER_STORAGE_KEY) || 'none';
+          currentWallpaper = isWallpaperUnlocked(localWp) ? localWp : 'none';
         } catch (e) {
           currentWallpaper = 'none';
         }
@@ -1372,7 +1446,7 @@ async function identifyUser() {
     // Real-time coins listener so UI updates instantly when coins are awarded
     const coinsRef = db.ref('users/' + currentUser.id + '/coins');
     const coinsListener = snap => {
-      userCoins = snap.val() || 0;
+      userCoins = snap.val() ?? 0;
       updateCoinsDisplay();
     };
     attachListener('userCoins', coinsRef, 'value', coinsListener);
@@ -1381,18 +1455,17 @@ async function identifyUser() {
     const updates = { name: currentUser.name, lastActive: Date.now() };
     const telegramUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
     if (telegramUser) {
-     updates.telegramId = String(telegramUser.id);
-     // Store Telegram username if available
-     if (telegramUser.username) {
-       updates.telegramUsername = telegramUser.username;
-     }
+      updates.telegramId = String(telegramUser.id);
+      if (telegramUser.username) {
+        updates.telegramUsername = telegramUser.username;
+      }
     }
     if (!snap.exists()) updates.createdAt = Date.now();
     await db.ref('users/' + currentUser.id).update(updates);
 
     // Fetch country (once per day)
-    const today        = new Date().toDateString();
-    const lastFetch    = localStorage.getItem('countryFetchDate');
+    const today         = new Date().toDateString();
+    const lastFetch     = localStorage.getItem('countryFetchDate');
     const storedCountry = localStorage.getItem('userCountry');
     if (storedCountry && lastFetch === today) {
       currentUser.country = storedCountry;
@@ -1407,7 +1480,10 @@ async function identifyUser() {
 
 async function fetchCountry() {
   try {
-    const res  = await fetch('https://ipapi.co/json/');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    const res  = await fetch('https://ipapi.co/json/', controller ? { signal: controller.signal } : undefined);
+    if (timeoutId) clearTimeout(timeoutId);
     const data = await res.json();
     if (data.country_code) {
       currentUser.country = data.country_code;
@@ -1423,9 +1499,10 @@ async function fetchCountry() {
 }
 
 function countryToFlag(code) {
-  if (!code || code.length !== 2) return '🌍';
+  const clean = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(clean)) return '🌍';
   return String.fromCodePoint(
-    ...[...code.toUpperCase()].map(c => 0x1F1E0 - 65 + c.charCodeAt(0))
+    ...[...clean].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))
   );
 }
 
@@ -1472,10 +1549,21 @@ function playTurnSwitchFeedback(previousTurn, nextTurn) {
   applyTurnIndicator();
 }
 
+function updateTelegramBackButton(screenName) {
+  const backBtn = window.Telegram?.WebApp?.BackButton;
+  if (!backBtn) return;
+  try {
+    if (screenName === 'home') backBtn.hide();
+    else backBtn.show();
+  } catch (e) {}
+}
+
 function showScreen(name) {
   const screens = Array.from(document.querySelectorAll('.screen'));
   const targetScreen = document.getElementById('screen-' + name);
   if (!targetScreen) return;
+
+  updateTelegramBackButton(name);
 
   const currentActive = screens.find(screen => !screen.classList.contains('hidden') && screen !== targetScreen)
     || document.querySelector('.screen.active');
@@ -1491,10 +1579,6 @@ function showScreen(name) {
     currentActive.classList.remove('hidden');
     targetScreen.classList.remove('hidden');
     animController.transitionScreen(currentActive, targetScreen, () => {
-      currentActive.classList.add('hidden');
-      currentActive.classList.remove('active');
-      targetScreen.classList.remove('hidden');
-      targetScreen.classList.add('active');
       if (name === 'home') showMenu();
       else stopAmbientParticles();
     });
@@ -1526,33 +1610,40 @@ function updateHomeUI() {
 }
 
 function applyAvatarToEl(el, name) {
+  if (!el) return;
+  let safeUrl = null;
   if (tgPhotoUrl) {
-    el.style.backgroundImage = 'url(' + tgPhotoUrl + ')';
+    try {
+      const u = new URL(tgPhotoUrl);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        safeUrl = u.href;
+      }
+    } catch (e) {}
+  }
+  if (safeUrl) {
+    el.style.backgroundImage = 'url("' + safeUrl.replace(/"/g, '%22') + '")';
     el.style.backgroundSize  = 'cover';
     el.style.backgroundPosition = 'center';
     el.textContent = '';
   } else {
-    el.textContent = name.charAt(0).toUpperCase();
+    el.textContent = getFirstGrapheme(name);
     el.style.backgroundImage = '';
     setAvatarColor(el, name);
   }
 }
 
 function setAvatarColor(el, name) {
-  const idx = (name.charCodeAt(0) || 0) % AVATAR_COLORS.length;
+  const idx = (String(name || '').codePointAt(0) || 0) % AVATAR_COLORS.length;
   el.style.background = AVATAR_COLORS[idx];
 }
 
 /* ===== URL PARAMS (invite link) ===== */
 function getRoomIdFromUrl() {
-  // Method 1: Telegram Mini App start_param
-  const startParam = window.Telegram?.WebApp
-    ?.initDataUnsafe?.start_param;
+  const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param;
   if (startParam && startParam.startsWith('room_')) {
     return startParam.replace('room_', '');
   }
 
-  // Method 2: URL hash fallback for browser
   const hash = window.location.hash;
   if (hash.startsWith('#room=')) {
     return hash.replace('#room=', '').trim();
@@ -1570,13 +1661,28 @@ function checkUrlParams() {
   }
 }
 
+function formatDifficultyLabel(diff) {
+  const labels = {
+    easy: 'Easy',
+    medium: 'Medium',
+    hard: 'Hard',
+    adaptive: 'Adaptive'
+  };
+  return labels[diff] || 'Medium';
+}
+
 /* ===== EVENT LISTENERS ===== */
 function setupEventListeners() {
   // Home — avatar opens profile screen, not settings
-  document.getElementById('user-avatar-btn').addEventListener('click', openProfile);
-  
-  // Admin nav (bottom bar) is handled by the generic nav-btn handler below
-  
+  const userAvatarBtn = document.getElementById('user-avatar-btn');
+  userAvatarBtn.addEventListener('click', openProfile);
+  userAvatarBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openProfile();
+    }
+  });
+
   // Keyboard shortcut for admin panel: Ctrl+Shift+A
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.shiftKey && e.key === 'A') {
@@ -1589,7 +1695,7 @@ function setupEventListeners() {
       }
     }
   });
-  
+
   document.getElementById('btn-play-ai').addEventListener('click', startAIGame);
   document.getElementById('btn-play-online').addEventListener('click', startFriendsGame);
   document.getElementById('btn-battle-start-matchmaking')?.addEventListener('click', startBattleSearch);
@@ -1614,6 +1720,8 @@ function setupEventListeners() {
     playAgainBtn.onclick = () => {
       if (gameMode === 'ai') {
         restartGame();
+      } else if (gameMode === 'online' && roomId) {
+        restartOnlineMatch();
       } else {
         goHome();
       }
@@ -1629,21 +1737,33 @@ function setupEventListeners() {
   const diffBtn  = document.getElementById('difficulty-btn');
   const diffMenu = document.getElementById('difficulty-menu');
 
-  diffBtn.addEventListener('click', e => {
+  const toggleDifficultyMenu = (e) => {
     e.stopPropagation();
     const isOpen = !diffMenu.classList.contains('hidden');
     diffMenu.classList.toggle('hidden', isOpen);
     diffBtn.classList.toggle('open', !isOpen);
+  };
+  diffBtn.addEventListener('click', toggleDifficultyMenu);
+  diffBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleDifficultyMenu(e);
+    }
   });
 
   document.querySelectorAll('.difficulty-option').forEach(opt => {
     opt.addEventListener('click', () => {
       aiDifficulty = opt.dataset.value;
-      document.getElementById('difficulty-label').textContent = opt.textContent.trim();
+      const label = formatDifficultyLabel(aiDifficulty);
+      document.getElementById('difficulty-label').textContent = label;
       diffMenu.classList.add('hidden');
       diffBtn.classList.remove('open');
       document.querySelectorAll('.difficulty-option').forEach(o => o.classList.remove('selected'));
       opt.classList.add('selected');
+      if (gameMode === 'ai' && !battleBotName) {
+        const oppEl = document.getElementById('player-o-name');
+        if (oppEl) oppEl.textContent = 'AI (' + label + ')';
+      }
     });
   });
 
@@ -1651,9 +1771,6 @@ function setupEventListeners() {
     diffMenu.classList.add('hidden');
     diffBtn.classList.remove('open');
   });
-  document.addEventListener('click', () => {
-    getAnimationSfx().init?.();
-  }, { once: true });
 
   // Board clicks and keyboard
   const boardEl = document.getElementById('game-board');
@@ -1663,6 +1780,7 @@ function setupEventListeners() {
   });
   boardEl.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
       const cell = e.target.closest('.cell');
       if (cell) handleCellClick(parseInt(cell.dataset.index, 10));
     }
@@ -1734,21 +1852,18 @@ function setupEventListeners() {
       }
 
       if (screen === 'settings') {
-        // PHASE 3: Comprehensive cleanup when leaving game/battle
         cleanupAllGameListeners();
         openSettings();
         return;
       }
 
       if (screen === 'leaderboard') {
-        // PHASE 3: Comprehensive cleanup when leaving game/battle
         cleanupAllGameListeners();
         const activeTab = document.querySelector('.lb-tab.active')?.dataset.tab || 'lifetime';
         loadLeaderboard(activeTab);
       }
 
       if (screen === 'store') {
-        // PHASE 3: Comprehensive cleanup when leaving game/battle
         cleanupAllGameListeners();
         showScreen('store');
         renderStore();
@@ -1770,13 +1885,6 @@ function setupEventListeners() {
       setBottomNavActive(screen);
     });
   });
-
-  document.getElementById("navStoreBtn")
-    ?.addEventListener("click", () => {
-      showScreen("store");
-      renderStore();
-      setBottomNavActive("store");
-    });
 
   // Settings modal
   document.getElementById('settings-close').addEventListener('click', closeSettings);
@@ -1800,17 +1908,17 @@ function setupEventListeners() {
   if (btnAdminBack) {
     btnAdminBack.addEventListener('click', closeAdminPanel);
   }
-  
+
   const btnAdminSendTest = document.getElementById('btn-admin-send-test');
   if (btnAdminSendTest) {
     btnAdminSendTest.addEventListener('click', sendAdminTestNotification);
   }
-  
+
   const btnAdminRefresh = document.getElementById('btn-admin-refresh-stats');
   if (btnAdminRefresh) {
     btnAdminRefresh.addEventListener('click', loadAdminPanelData);
   }
-  
+
   const btnAdminRetry = document.getElementById('btn-admin-retry-failed');
   if (btnAdminRetry) {
     btnAdminRetry.addEventListener('click', retryAdminFailedSends);
@@ -1849,6 +1957,8 @@ function playMatchStartFeedback() {
 }
 
 function startAIGame() {
+  clearTimeout(aiTurnTimer);
+  aiTurnTimer  = null;
   gameMode     = 'ai';
   xpAwarded    = false;
   playerMark   = 'X';
@@ -1860,12 +1970,16 @@ function startAIGame() {
   battleBotName = null;
 
   document.getElementById('difficulty-container').classList.remove('hidden');
+  document.getElementById('difficulty-label').textContent = formatDifficultyLabel(aiDifficulty);
+  document.querySelectorAll('.difficulty-option').forEach(o => {
+    o.classList.toggle('selected', o.dataset.value === aiDifficulty);
+  });
   document.getElementById('btn-invite').classList.add('hidden');
   document.getElementById('chat-container').classList.add('hidden');
   document.getElementById('result-overlay').classList.add('hidden');
 
   document.getElementById('player-x-name').textContent = currentUser.name;
-  document.getElementById('player-o-name').textContent = 'AI (' + aiDifficulty + ')';
+  document.getElementById('player-o-name').textContent = 'AI (' + formatDifficultyLabel(aiDifficulty) + ')';
   document.getElementById('player-x-wins').textContent = '0';
   document.getElementById('player-o-wins').textContent = '0';
 
@@ -1882,7 +1996,7 @@ function startAIGame() {
 /* ===== PLAY WITH FRIENDS (private room) ===== */
 async function startFriendsGame() {
   if (!db) {
-    alert('Online play requires an internet connection. Try "Play with Computer" for offline play.');
+    showToast('Online play requires an internet connection.');
     return;
   }
 
@@ -1912,14 +2026,14 @@ async function startFriendsGame() {
     shareGameLink(newRoomId);
   } catch (e) {
     console.warn('startFriendsGame error:', e);
-    alert('Could not create room. Please try again.');
+    showToast('Could not create room. Please try again.');
   }
 }
 
 /* ===== ONLINE MATCHMAKING ===== */
 async function startOnlineMatchmaking() {
   if (!db) {
-    alert('Online play requires an internet connection. Try "Play with Computer" for offline play.');
+    showToast('Online play requires an internet connection.');
     return;
   }
 
@@ -2042,6 +2156,7 @@ function joinRoom(rId, mark) {
   currentTurn = 'X';
   gameOver    = false;
   roomFirstTurn = 'X';
+  battleBotName = null;
 
   document.getElementById('difficulty-container').classList.add('hidden');
   updateShareButtonVisibility();
@@ -2055,6 +2170,34 @@ function joinRoom(rId, mark) {
   applyTheme(activeTheme);
   applyBorder(activeBorder);
   listenToRoom();
+}
+
+async function restartOnlineMatch() {
+  if (!db || !roomId) {
+    goHome();
+    return;
+  }
+  try {
+    roomFirstTurn = roomFirstTurn === 'X' ? 'O' : 'X';
+    await db.ref('rooms/' + roomId).update({
+      board: Array(9).fill(''),
+      turn: roomFirstTurn,
+      winner: null,
+      winningCells: null,
+      firstTurn: roomFirstTurn,
+      'stats/matchId': Date.now(),
+      'stats/awardedKey': null,
+      'stats/tournamentAwardedMatchId': null
+    });
+    xpAwarded = false;
+    gameOver = false;
+    resetBoard();
+    document.getElementById('result-overlay').classList.add('hidden');
+    listenToRoom();
+  } catch (e) {
+    console.warn('Online rematch error:', e);
+    goHome();
+  }
 }
 
 async function joinRoomAsO(rId) {
@@ -2098,12 +2241,10 @@ function listenToRoom() {
 }
 
 function cleanupRoomListener() {
-  // PHASE 3: Clean up game room listeners
   detachListener('room');
   detachListener('chat');
 }
 
-// PHASE 3: Comprehensive cleanup for all game/multiplayer screens
 function cleanupAllGameListeners() {
   console.log('[Listener] Cleaning up all game listeners');
   detachListener('room');
@@ -2120,11 +2261,10 @@ function renderOnlineRoom(room) {
   currentTurn  = room.turn || 'X';
   playerXWins  = room.playerXWins || 0;
   playerOWins  = room.playerOWins || 0;
+  if (room.firstTurn) roomFirstTurn = room.firstTurn;
 
-  // PHASE 4: Validate board state when receiving updates
   if (!validateBoardState(board)) {
     console.error('[GameValidation] Received invalid board state from server');
-    // Don't update if board is invalid - could be tampering attempt
     return;
   }
 
@@ -2138,24 +2278,15 @@ function renderOnlineRoom(room) {
 
   const winCells = normalizeArrayField(room.winningCells);
 
-  // Friend joined — stop showing share button, clear waiting state
   if (waitingForOpponent && room.playerO) {
     waitingForOpponent = false;
     updateShareButtonVisibility();
   }
 
   if (room.winner) {
-    // PHASE 4: Validate winner is consistent with board state
     const boardCheck = checkWinner(board);
     if (!boardCheck || boardCheck.winner !== room.winner) {
       console.warn('[GameValidation] Winner mismatch. Expected:', boardCheck?.winner, 'Got:', room.winner);
-    }
-
-    gameOver = true;
-    renderBoard(winCells);
-    if (!wasGameOver) {
-      const winningCells = winCells.map(i => document.querySelector('.cell[data-index="' + i + '"]')).filter(Boolean);
-      playGameEndEffects(room.winner, winningCells);
     }
 
     let outcome;
@@ -2163,24 +2294,27 @@ function renderOnlineRoom(room) {
     else if (room.winner === playerMark) outcome = 'win';
     else                                 outcome = 'lose';
 
+    gameOver = true;
+    renderBoard(winCells);
+    if (!wasGameOver) {
+      const winningCells = winCells.map(i => document.querySelector('.cell[data-index="' + i + '"]')).filter(Boolean);
+      playGameEndEffects(room.winner, winningCells, outcome, winCells);
+    }
+
     setStatus({ win: 'You Win! 🎉', lose: 'You Lose! 😔', draw: "It's a Draw! 🤝" }[outcome]);
     showResultOverlay(outcome);
 
     if (!xpAwarded) {
       xpAwarded = true;
-      console.log('[GameFlow] Award phase starting - outcome:', outcome, 'gameMode:', gameMode, 'hasJoinedTournament:', hasJoinedCurrentTournament);
-      awardXP(outcome);
-      console.log('[GameFlow] Calling awardTournamentPointsForRoom:', { roomId, gameMode, hasJoinedTournament: hasJoinedCurrentTournament });
+      const opponentName = playerMark === 'X' ? (pO.name || 'Opponent') : (pX.name || 'Opponent');
+      awardXP(outcome, { opponent: opponentName, mode: 'online' });
       awardTournamentPointsForRoom(roomId, room, outcome);
-      // PHASE 2: Detach listener after delay but guard with roomId check to prevent leaks
-      const currentRoomId = roomId; // Capture current roomId
-      setTimeout(() => {
-        if (roomId === currentRoomId) {
-          detachListener('room');
-        }
-      }, 1500);
     }
   } else {
+    if (wasGameOver) {
+      xpAwarded = false;
+      resetBoard();
+    }
     gameOver = false;
     renderBoard();
 
@@ -2266,7 +2400,41 @@ function setStatus(text) {
   document.getElementById('game-status').textContent = text;
 }
 
+function clearWinLineOverlay() {
+  const svg = document.getElementById('win-line-overlay');
+  if (!svg) return;
+  svg.classList.add('hidden');
+  svg.classList.remove('lose-line');
+}
+
+function drawWinLineOverlay(winCellIndices, isLoss = false) {
+  const svg = document.getElementById('win-line-overlay');
+  const line = document.getElementById('win-line-svg');
+  if (!svg || !line || !Array.isArray(winCellIndices) || winCellIndices.length < 3) return;
+
+  const first = winCellIndices[0];
+  const last = winCellIndices[winCellIndices.length - 1];
+  const coord = idx => ({
+    x: (idx % 3) * 100 + 50,
+    y: Math.floor(idx / 3) * 100 + 50
+  });
+  const p1 = coord(first);
+  const p2 = coord(last);
+
+  line.setAttribute('x1', String(p1.x));
+  line.setAttribute('y1', String(p1.y));
+  line.setAttribute('x2', String(p2.x));
+  line.setAttribute('y2', String(p2.y));
+
+  svg.classList.toggle('lose-line', Boolean(isLoss));
+  svg.classList.remove('hidden');
+  // Restart SVG draw animation cleanly
+  const clone = line.cloneNode(true);
+  line.parentNode.replaceChild(clone, line);
+}
+
 function resetBoard() {
+  clearWinLineOverlay();
   getAnimationController()?.clearWin?.();
   document.querySelectorAll('.cell').forEach(cell => {
     cell.classList.remove('occupied', 'winner', 'winning', 'shake', 'taken', 'x-cell', 'o-cell', 'mark-animated', 'disabled');
@@ -2317,14 +2485,29 @@ function playInvalidMoveFeedback(cell) {
   setTimeout(() => cell.classList.remove('shake'), 400);
 }
 
-function playGameEndEffects(winner, winningCells = []) {
+function playGameEndEffects(winner, winningCells = [], outcome = 'win', winIndices = []) {
   const animSfx = getAnimationSfx();
   const animParticles = getAnimationParticles();
   const animController = getAnimationController();
-  if (winner === 'draw') {
+  if (winner === 'draw' || outcome === 'draw') {
     animSfx.playDraw?.();
     return;
   }
+
+  if (winIndices.length >= 3) {
+    drawWinLineOverlay(winIndices, outcome === 'lose');
+  }
+
+  if (outcome === 'lose') {
+    animSfx.playDraw?.();
+    const scoreEl = document.getElementById(winner === 'X' ? 'player-x-wins' : 'player-o-wins');
+    if (scoreEl) {
+      const scoreValue = Number.parseInt(scoreEl.textContent || '0', 10) || 0;
+      animController?.animateScore?.(scoreEl, scoreValue);
+    }
+    return;
+  }
+
   animSfx.playWin?.();
   if (winningCells.length) {
     animController?.animateWin?.(winningCells);
@@ -2349,7 +2532,6 @@ function handleCellClick(index) {
     return;
   }
 
-  // PHASE 7: Add haptic feedback on move
   triggerHaptic('light');
 
   if (gameMode === 'ai') {
@@ -2387,6 +2569,8 @@ function processAIGameMove(index, mark) {
   const result = checkWinner(board);
 
   if (result) {
+    clearTimeout(aiTurnTimer);
+    aiTurnTimer = null;
     gameOver = true;
     currentTurn = mark; // keep for renderBoard disabled logic
     renderBoard(result.cells);
@@ -2405,13 +2589,21 @@ function processAIGameMove(index, mark) {
       outcome = 'lose';
       playerOWins++;
       document.getElementById('player-o-wins').textContent = playerOWins;
-      setStatus('AI Wins! 🤖');
+      setStatus(battleBotName ? battleBotName + ' Wins!' : 'AI Wins! 🤖');
     }
 
     const winningCells = result.cells.map(i => document.querySelector('.cell[data-index="' + i + '"]')).filter(Boolean);
-    playGameEndEffects(result.winner, winningCells);
+    playGameEndEffects(result.winner, winningCells, outcome, result.cells);
     showResultOverlay(outcome);
-    if (!xpAwarded) { xpAwarded = true; awardXP(outcome); }
+    if (!xpAwarded) {
+      xpAwarded = true;
+      const oppName = battleBotName || ('AI (' + formatDifficultyLabel(aiDifficulty) + ')');
+      awardXP(outcome, {
+        opponent: oppName,
+        mode: battleBotName ? 'battle' : 'ai',
+        difficulty: battleBotName ? botDifficulty : aiDifficulty
+      });
+    }
     return;
   }
 
@@ -2426,13 +2618,15 @@ function processAIGameMove(index, mark) {
       ? battleBotName + ' is thinking...'
       : 'Computer is thinking...';
     setStatus(thinkingText);
-    setTimeout(doAITurn, AI_MOVE_DELAY_MS);
+    clearTimeout(aiTurnTimer);
+    aiTurnTimer = setTimeout(doAITurn, AI_MOVE_DELAY_MS);
   } else {
     setStatus('Your Turn');
   }
 }
 
 function doAITurn() {
+  aiTurnTimer = null;
   if (gameOver || gameMode !== 'ai') return;
   const idx = getAIMove(board);
   if (idx !== null && idx !== undefined) {
@@ -2441,14 +2635,27 @@ function doAITurn() {
 }
 
 /* ===== AI MOVE SELECTION ===== */
+function getAdaptiveSkillProbability() {
+  const games = currentUser.games || 0;
+  const winRate = games > 0 ? (currentUser.wins || 0) / games : 0.5;
+  const sessionLead = (playerXWins - playerOWins) * 0.12;
+  const streakBoost = Math.min((currentUser.current_streak || 0) * 0.06, 0.24);
+  return Math.max(0.3, Math.min(0.96, 0.45 + winRate * 0.35 + sessionLead + streakBoost));
+}
+
 function getAIMove(b) {
-  if (aiDifficulty === 'easy') {
+  const effectiveDiff = battleBotName ? botDifficulty : aiDifficulty;
+  if (effectiveDiff === 'easy') {
     return randomMove(b);
-  } else if (aiDifficulty === 'medium') {
-    return Math.random() < 0.5 ? minimaxMove(b) : randomMove(b);
-  } else {
-    return minimaxMove(b);
   }
+  if (effectiveDiff === 'medium') {
+    return Math.random() < 0.5 ? minimaxMove(b) : randomMove(b);
+  }
+  if (effectiveDiff === 'adaptive') {
+    const prob = getAdaptiveSkillProbability();
+    return Math.random() < prob ? minimaxMove(b) : randomMove(b);
+  }
+  return minimaxMove(b);
 }
 
 function randomMove(b) {
@@ -2520,23 +2727,19 @@ function checkWinner(b) {
 
 // PHASE 4: Game state validation to prevent cheating
 function validateBoardState(board) {
-  // Validate board is array of 9 elements
   if (!Array.isArray(board) || board.length !== 9) {
     console.warn('[GameValidation] Invalid board length:', board?.length);
     return false;
   }
-  
-  // Count X and O moves
+
   const xCount = board.filter(cell => cell === 'X').length;
   const oCount = board.filter(cell => cell === 'O').length;
-  
-  // X always goes first, so X count should equal O count or be one more
+
   if (Math.abs(xCount - oCount) > 1) {
     console.warn('[GameValidation] Invalid move count. X:', xCount, 'O:', oCount);
     return false;
   }
-  
-  // Check for multiple winners
+
   let winners = 0;
   for (const combo of WINNING_COMBOS) {
     const [i0, i1, i2] = combo;
@@ -2548,19 +2751,17 @@ function validateBoardState(board) {
     console.warn('[GameValidation] Multiple winners detected');
     return false;
   }
-  
-  // Verify all cells are valid
+
   for (const cell of board) {
     if (cell !== '' && cell !== 'X' && cell !== 'O') {
       console.warn('[GameValidation] Invalid cell value:', cell);
       return false;
     }
   }
-  
+
   return true;
 }
 
-// PHASE 4: Validate move index
 function validateMoveIndex(index) {
   return Number.isInteger(index) && index >= 0 && index < 9;
 }
@@ -2569,7 +2770,6 @@ function validateMoveIndex(index) {
 async function makeOnlineMove(index) {
   if (!db || !roomId || gameOver || board[index] !== '') return;
 
-  // PHASE 4: Validate move index
   if (!validateMoveIndex(index)) {
     console.warn('[GameValidation] Invalid move index:', index);
     return;
@@ -2577,8 +2777,7 @@ async function makeOnlineMove(index) {
 
   const newBoard = [...board];
   newBoard[index] = playerMark;
-  
-  // PHASE 4: Validate the new board state
+
   if (!validateBoardState(newBoard)) {
     console.warn('[GameValidation] Invalid board state after move');
     return;
@@ -2589,12 +2788,10 @@ async function makeOnlineMove(index) {
 
   let update;
   if (!result) {
-    // Normal move — write only what changed
     update = { board: newBoard, turn: nextTurn };
   } else if (result.winner === 'draw') {
     update = { board: newBoard, winner: 'draw', turn: null };
   } else {
-    // Winning move
     update = {
       board:        newBoard,
       winner:       result.winner,
@@ -2606,16 +2803,11 @@ async function makeOnlineMove(index) {
     } else {
       update.playerOWins = firebase.database.ServerValue.increment(1);
     }
-    
-    // PHASE 4: Log game completion for audit
-    console.log('[GameValidation] Game complete. Winner:', result.winner, 'Board:', newBoard);
   }
 
   try {
-    // PHASE 4: Add matchId to update for server validation
     if (!update.stats) update.stats = {};
     update.stats.lastUpdateAt = Date.now();
-    
     await db.ref('rooms/' + roomId).update(update);
   } catch (e) {
     console.warn('Online move error:', e);
@@ -2638,7 +2830,6 @@ function showResultOverlay(outcome) {
   document.getElementById('result-xp').textContent =
     '+' + xpAmounts[outcome] + ' XP' + (boost ? ' ⚡ 2x Boost' : '');
 
-  // PHASE 7: Add haptic feedback for game results
   if (outcome === 'win') {
     triggerHaptic('success');
   } else if (outcome === 'lose') {
@@ -2652,6 +2843,8 @@ function showResultOverlay(outcome) {
 
 /* ===== PLAY AGAIN ===== */
 function restartGame() {
+  clearTimeout(aiTurnTimer);
+  aiTurnTimer = null;
   board       = Array(9).fill('');
   resetBoard();
   currentTurn = 'X';
@@ -2670,6 +2863,8 @@ function goHome() {
 
 /* ===== LEAVE GAME ===== */
 function leaveGame() {
+  clearTimeout(aiTurnTimer);
+  aiTurnTimer = null;
   cleanupRoomListener();
   cleanupQueueListener();
   roomId             = null;
@@ -2678,29 +2873,137 @@ function leaveGame() {
   board              = Array(9).fill('');
   waitingForOpponent = false;
   showScreen('home');
+  setBottomNavActive('home');
+}
+
+/* ===== MATCH HISTORY ===== */
+function getMatchHistoryStorageKey() {
+  return 'ttt_match_history_' + (currentUser.id || 'guest');
+}
+
+function loadLocalMatchHistory() {
+  try {
+    const raw = localStorage.getItem(getMatchHistoryStorageKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveMatchHistoryEntry(entry) {
+  const history = loadLocalMatchHistory();
+  history.unshift(entry);
+  const trimmed = history.slice(0, 20);
+  try {
+    localStorage.setItem(getMatchHistoryStorageKey(), JSON.stringify(trimmed));
+  } catch (e) {}
+
+  if (db && currentUser.id) {
+    db.ref('users/' + currentUser.id + '/matchHistory').push(entry).catch(() => {});
+  }
+}
+
+function formatRelativeMatchTime(ts) {
+  const diffSec = Math.max(0, Math.floor((Date.now() - (ts || 0)) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return Math.floor(diffSec / 60) + 'm ago';
+  if (diffSec < 86400) return Math.floor(diffSec / 3600) + 'h ago';
+  return Math.floor(diffSec / 86400) + 'd ago';
+}
+
+function renderMatchHistory(entries) {
+  const container = document.getElementById('matchHistoryList');
+  if (!container) return;
+
+  const list = Array.isArray(entries) && entries.length
+    ? entries.slice(0, 15)
+    : loadLocalMatchHistory().slice(0, 15);
+
+  if (!list.length) {
+    container.innerHTML = '<div class="match-history-empty">No matches played yet. Play a game to start your history!</div>';
+    return;
+  }
+
+  container.innerHTML = '';
+  const badgeMap = { win: 'W', loss: 'L', draw: 'D' };
+  list.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'match-history-row';
+
+    const left = document.createElement('div');
+    left.className = 'match-history-left';
+
+    const badge = document.createElement('div');
+    const resultKey = item.result === 'lose' ? 'loss' : (item.result || 'draw');
+    badge.className = 'match-result-badge ' + resultKey;
+    badge.textContent = badgeMap[resultKey] || 'D';
+
+    const meta = document.createElement('div');
+    meta.className = 'match-history-meta';
+
+    const opp = document.createElement('div');
+    opp.className = 'match-history-opponent';
+    opp.textContent = 'vs ' + (item.opponent || 'Opponent');
+
+    const sub = document.createElement('div');
+    sub.className = 'match-history-sub';
+    const modeLabel = item.mode === 'online' ? 'Online' : (item.mode === 'battle' ? 'Battle Arena' : 'Computer');
+    sub.textContent = modeLabel + ' • ' + formatRelativeMatchTime(item.timestamp);
+
+    meta.appendChild(opp);
+    meta.appendChild(sub);
+    left.appendChild(badge);
+    left.appendChild(meta);
+
+    const xpEl = document.createElement('div');
+    xpEl.className = 'match-history-xp';
+    xpEl.textContent = '+' + (item.xp || 0) + ' XP';
+
+    row.appendChild(left);
+    row.appendChild(xpEl);
+    container.appendChild(row);
+  });
 }
 
 /* ===== XP SYSTEM ===== */
-async function awardXP(outcome) {
+async function awardXP(outcome, meta = {}) {
   const boost = getActiveXpBoostExpiry() > 0;
   const xpMap = { win: boost ? 20 : 10, draw: boost ? 14 : 7, lose: boost ? 10 : 5 };
   const xpGain = xpMap[outcome] || 0;
 
   currentUser.xp     = (currentUser.xp     || 0) + xpGain;
-  currentUser.games  = (currentUser.games   || 0) + 1;
-  if (outcome === 'win')  currentUser.wins   = (currentUser.wins   || 0) + 1;
-  if (outcome === 'lose') currentUser.losses = (currentUser.losses  || 0) + 1;
-  if (outcome === 'draw') currentUser.draws  = (currentUser.draws   || 0) + 1;
+  currentUser.games  = (currentUser.games  || 0) + 1;
+  if (outcome === 'win') {
+    currentUser.wins = (currentUser.wins || 0) + 1;
+    currentUser.current_streak = (currentUser.current_streak || 0) + 1;
+    currentUser.best_streak = Math.max(currentUser.best_streak || 0, currentUser.current_streak);
+  } else if (outcome === 'lose') {
+    currentUser.losses = (currentUser.losses || 0) + 1;
+    currentUser.current_streak = 0;
+  } else if (outcome === 'draw') {
+    currentUser.draws = (currentUser.draws || 0) + 1;
+  }
+
+  saveMatchHistoryEntry({
+    opponent: meta.opponent || 'Computer',
+    result: outcome === 'lose' ? 'loss' : outcome,
+    mode: meta.mode || (gameMode === 'online' ? 'online' : 'ai'),
+    xp: xpGain,
+    timestamp: Date.now()
+  });
 
   if (!db) return;
   try {
     await db.ref('users/' + currentUser.id).update({
-      xp:         currentUser.xp,
-      wins:       currentUser.wins,
-      losses:     currentUser.losses,
-      draws:      currentUser.draws,
-      games:      currentUser.games,
-      lastActive: Date.now()
+      xp:             currentUser.xp,
+      wins:           currentUser.wins,
+      losses:         currentUser.losses,
+      draws:          currentUser.draws,
+      games:          currentUser.games,
+      current_streak: currentUser.current_streak || 0,
+      best_streak:    currentUser.best_streak || 0,
+      lastActive:     Date.now()
     });
     invalidateProfileCache();
   } catch (e) {
@@ -2797,7 +3100,7 @@ function calculatePoints(userData) {
 }
 
 function makeLetterAvatar(name, size) {
-  const letter = (name || '?').trim().charAt(0).toUpperCase();
+  const letter = getFirstGrapheme(name || '?');
   const bg = getLetterAvatarBg(name);
   const div = document.createElement('div');
   div.className = 'letter-avatar';
@@ -2845,14 +3148,20 @@ async function loadLeaderboard(tab) {
   }
 
   try {
-    const snap = await db.ref('users').orderByChild('wins').limitToLast(50).once('value');
+    let snap;
+    if (tab === 'monthly' || tab === 'weekly') {
+      const cutoff = Date.now() - (tab === 'weekly' ? WEEKLY_MS : MONTHLY_MS);
+      snap = await db.ref('users').orderByChild('lastActive').startAt(cutoff).limitToLast(100).once('value');
+    } else {
+      snap = await db.ref('users').orderByChild('wins').limitToLast(50).once('value');
+    }
+
     let users = [];
     snap.forEach(child => {
       const d = child.val();
       if (d) users.push({ id: child.key, ...d });
     });
 
-    // Filter for monthly / weekly tabs by lastActive timestamp
     if (tab === 'monthly') {
       users = users.filter(u => u.lastActive && (Date.now() - u.lastActive < MONTHLY_MS));
     } else if (tab === 'weekly') {
@@ -2992,7 +3301,7 @@ function updateLbProfileCard(users) {
 
   // Letter avatar only — no profile photos in leaderboard
   const name   = currentUser.name || 'P';
-  const letter = name.trim().charAt(0).toUpperCase();
+  const letter = getFirstGrapheme(name);
   avatarEl.style.background      = getLetterAvatarBg(name);
   avatarEl.style.backgroundImage = '';
   avatarEl.textContent           = letter;
@@ -3016,6 +3325,21 @@ function escapeHtml(str) {
 }
 
 /* ===== WALLPAPER SYSTEM ===== */
+const WALLPAPER_GRADIENTS = {
+  none: "linear-gradient(135deg, #1e1b4b, #0d0f2b)",
+  galaxy: "radial-gradient(ellipse at top, #1a0533, #0d0221, #000510)",
+  ocean: "linear-gradient(180deg, #082f49, #0c4a6e, #0369a1)",
+  forest: "linear-gradient(180deg, #020d07, #052e16, #14532d)",
+  fire: "radial-gradient(ellipse at bottom, #991b1b, #7f1d1d, #450a0a)",
+  aurora: "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
+  neon: "radial-gradient(ellipse at 30% 80%, #4f46e5, transparent), radial-gradient(ellipse at 70% 20%, #7c3aed, transparent), #0f0c29",
+  sakura: "linear-gradient(135deg, #831843, #9d174d, #be185d)",
+  samurai: "linear-gradient(135deg, #450a0a, #1e1b4b, #09090b)",
+  moonlight: "linear-gradient(180deg, #0f172a, #1e293b, #334155)",
+  meadow: "linear-gradient(180deg, #064e3b, #047857, #065f46)",
+  castle: "linear-gradient(180deg, #111827, #1f2937, #312e81)"
+};
+
 function isWallpaperUnlocked(id) {
   const wp = WALLPAPERS.find(w => w.id === id);
   if (!wp) return false;
@@ -3038,7 +3362,6 @@ function renderWallpaperPicker() {
       card.classList.add('selected');
     }
 
-    // Thumbnail image (lazy loaded)
     if (wp.thumbnail) {
       const img = document.createElement('img');
       img.className = 'wp-thumb';
@@ -3046,27 +3369,14 @@ function renderWallpaperPicker() {
       img.loading = 'lazy';
       img.onerror = function() {
         this.style.display = "none";
-        const gradients = {
-          galaxy: "radial-gradient(ellipse at top, #1a0533, #0d0221, #000510)",
-          ocean: "linear-gradient(180deg, #082f49, #0c4a6e, #0369a1)",
-          forest: "linear-gradient(180deg, #020d07, #052e16, #14532d)",
-          fire: "radial-gradient(ellipse at bottom, #991b1b, #7f1d1d, #450a0a)",
-          aurora: "linear-gradient(135deg, #0f0c29, #302b63, #24243e)",
-          neon: "radial-gradient(ellipse at 30% 80%, #4f46e5, transparent), radial-gradient(ellipse at 70% 20%, #7c3aed, transparent), #0f0c29",
-          sakura: "linear-gradient(135deg, #831843, #9d174d, #be185d)"
-        };
-        card.style.background =
-          gradients[wp.id] ||
-          "linear-gradient(135deg, #1e1b4b, #0d0f2b)";
+        card.style.background = WALLPAPER_GRADIENTS[wp.id] || WALLPAPER_GRADIENTS.none;
       };
       img.src = wp.thumbnail;
       card.appendChild(img);
     } else {
-      // Default "None" card — no image
       card.classList.add('wp-none');
     }
 
-    // Overlay with name and price
     const overlay = document.createElement('div');
     overlay.className = 'wallpaper-card-overlay';
 
@@ -3078,16 +3388,11 @@ function renderWallpaperPicker() {
     if (!unlocked && wp.price > 0) {
       const priceEl = document.createElement('div');
       priceEl.className = 'wallpaper-card-price';
-      if (wp.priceType === 'coins') {
-        priceEl.innerText = wp.price + ' coins';
-      } else {
-        priceEl.innerText = wp.price + ' ⭐';
-      }
+      priceEl.innerText = wp.priceType === 'coins' ? (wp.price + ' coins') : (wp.price + ' ⭐');
       overlay.appendChild(priceEl);
     }
     card.appendChild(overlay);
 
-    // Lock icon for locked wallpapers
     if (!unlocked) {
       const lockEl = document.createElement('div');
       lockEl.className = 'wallpaper-lock-icon';
@@ -3095,7 +3400,6 @@ function renderWallpaperPicker() {
       card.appendChild(lockEl);
     }
 
-    // Checkmark badge for selected wallpaper
     if (currentWallpaper === wp.id) {
       const badge = document.createElement('div');
       badge.className = 'wallpaper-selected-badge';
@@ -3103,11 +3407,7 @@ function renderWallpaperPicker() {
       card.appendChild(badge);
     }
 
-    // Tap handler
-    card.onclick = () => {
-      openWallpaperPreview(wp);
-    };
-
+    card.onclick = () => openWallpaperPreview(wp);
     carousel.appendChild(card);
   });
 }
@@ -3116,22 +3416,26 @@ function openWallpaperPreview(wp) {
   previewingWallpaper = wp;
   const modal = document.getElementById('wallpaperPreviewModal');
   const img = document.getElementById('wpPreviewImg');
+  const wrap = img?.parentElement;
   const nameEl = document.getElementById('wpPreviewName');
   const priceEl = document.getElementById('wpPreviewPrice');
   const actionBtn = document.getElementById('wpActionBtn');
   if (!modal) return;
   const unlocked = isWallpaperUnlocked(wp.id);
 
-  // Load full image on demand
+  if (wrap) {
+    wrap.style.background = WALLPAPER_GRADIENTS[wp.id] || WALLPAPER_GRADIENTS.none;
+  }
+
   if (img && wp.fullImage) {
+    img.style.display = '';
     img.onerror = function() {
       this.style.display = "none";
-      document.getElementById("wpPreviewBlur")
-        ?.classList.remove("hidden");
     };
     img.src = wp.fullImage;
     img.classList.toggle('blurred', !unlocked);
   } else if (img) {
+    img.style.display = 'none';
     img.src = '';
   }
 
@@ -3139,11 +3443,7 @@ function openWallpaperPreview(wp) {
 
   if (priceEl) {
     if (!unlocked && wp.price > 0) {
-      if (wp.priceType === 'coins') {
-        priceEl.innerText = wp.price + ' coins';
-      } else {
-        priceEl.innerText = wp.price + ' ⭐ Stars';
-      }
+      priceEl.innerText = wp.priceType === 'coins' ? (wp.price + ' coins') : (wp.price + ' ⭐ Stars');
       priceEl.classList.remove('hidden');
     } else {
       priceEl.classList.add('hidden');
@@ -3194,6 +3494,7 @@ function showPurchaseModal(wp) {
   if (titleEl) titleEl.innerText = 'Unlock ' + wp.name;
   if (priceEl) priceEl.innerText = wp.price + ' ⭐ Stars';
   if (confirmBtn) {
+    confirmBtn.disabled = false;
     confirmBtn.textContent = 'Pay with Stars ⭐';
     confirmBtn.onclick = async () => {
       await purchaseWallpaper(wp);
@@ -3247,22 +3548,21 @@ async function purchaseWallpaper(wallpaper) {
     return;
   }
 
-  const buyBtn = document.getElementById(
-    "confirmPurchaseBtn"
-  );
+  const buyBtn = document.getElementById("wp-purchase-confirm");
   if (buyBtn) {
     buyBtn.disabled = true;
     buyBtn.innerText = "Loading...";
   }
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (tgApp?.initData) headers["x-telegram-init-data"] = tgApp.initData;
+
     const response = await fetch(
       BACKEND_URL + "/api/create-invoice",
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers,
         body: JSON.stringify({
           wallpaperId: wallpaper.id,
           wallpaperName: wallpaper.name,
@@ -3275,15 +3575,12 @@ async function purchaseWallpaper(wallpaper) {
     const data = await response.json();
 
     if (!data.invoiceLink) {
-      throw new Error(
-        "No invoice link received"
-      );
+      throw new Error(data.error || "No invoice link received");
     }
 
     if (buyBtn) {
       buyBtn.disabled = false;
-      buyBtn.innerText =
-        "Buy for " + wallpaper.price + " ⭐";
+      buyBtn.innerText = "Pay with Stars ⭐";
     }
 
     if (tgApp && tgApp.openInvoice) {
@@ -3304,23 +3601,20 @@ async function purchaseWallpaper(wallpaper) {
             }
           }
         );
-      } catch(invoiceErr) {
+      } catch (invoiceErr) {
         console.error("openInvoice error:", invoiceErr);
-        showToast("Cannot open payment: "
-          + invoiceErr.message);
+        showToast("Cannot open payment: " + invoiceErr.message);
       }
     } else {
-      window.open(data.invoiceLink, "_blank");
+      window.open(data.invoiceLink, "_blank", "noopener,noreferrer");
     }
 
-  } catch(e) {
+  } catch (e) {
     console.error("purchaseWallpaper:", e);
-    showToast("Error: " + (e.message ||
-      "Connection failed"));
+    showToast("Error: " + (e.message || "Connection failed"));
     if (buyBtn) {
       buyBtn.disabled = false;
-      buyBtn.innerText =
-        "Buy for " + wallpaper.price + " ⭐";
+      buyBtn.innerText = "Pay with Stars ⭐";
     }
   }
 }
@@ -3332,7 +3626,7 @@ async function unlockWallpaper(id) {
   }
 
   if (!purchasedWallpapers.includes(id)) {
-    await db.ref('users/' + uid + '/ownedWallpapers/' + id).set(true);
+    await db.ref('users/' + uid + '/unlockedWallpapers/' + id).set(true);
     purchasedWallpapers.push(id);
   }
   applyWallpaper(id);
@@ -3343,9 +3637,10 @@ async function handlePurchaseSuccess(id) {
   const unlockedWallpapers = new Set(purchasedWallpapers);
   unlockedWallpapers.add(id);
   purchasedWallpapers = Array.from(unlockedWallpapers);
-  try {
-    localStorage.setItem('unlockedWallpapers', JSON.stringify(purchasedWallpapers));
-  } catch (e) {}
+  const uid = ensureNormalizedUserId();
+  if (uid && db) {
+    db.ref('users/' + uid + '/unlockedWallpapers/' + id).set(true).catch(() => {});
+  }
   applyWallpaper(id);
   renderWallpaperPicker();
   showToast('Purchase successful!');
@@ -3354,15 +3649,21 @@ async function handlePurchaseSuccess(id) {
 }
 
 function applyWallpaper(wallpaperId) {
-  currentWallpaper = wallpaperId;
+  const targetId = isWallpaperUnlocked(wallpaperId) ? wallpaperId : 'none';
+  currentWallpaper = targetId;
   try {
-    localStorage.setItem(WALLPAPER_STORAGE_KEY, wallpaperId);
-  } catch(e) {}
+    localStorage.setItem(WALLPAPER_STORAGE_KEY, targetId);
+  } catch (e) {}
+
+  const uid = ensureNormalizedUserId();
+  if (uid && db) {
+    db.ref('users/' + uid + '/selectedWallpaper').set(targetId).catch(() => {});
+  }
 
   const el = document.getElementById("globalWallpaper");
   if (!el) return;
 
-  const wp = WALLPAPERS.find(w => w.id === wallpaperId);
+  const wp = WALLPAPERS.find(w => w.id === targetId);
 
   if (!wp || !wp.fullImage) {
     el.style.backgroundImage = "none";
@@ -3380,11 +3681,13 @@ function applyWallpaper(wallpaperId) {
 }
 
 function loadSavedWallpaper() {
-  let saved = "none";
-  try {
-    saved = localStorage.getItem(WALLPAPER_STORAGE_KEY) || "none";
-  } catch(e) {}
-  applyWallpaper(saved);
+  let target = currentWallpaper || "none";
+  if (target === "none") {
+    try {
+      target = localStorage.getItem(WALLPAPER_STORAGE_KEY) || "none";
+    } catch (e) {}
+  }
+  applyWallpaper(isWallpaperUnlocked(target) ? target : "none");
 }
 
 /* ===== RULES ===== */
@@ -3407,7 +3710,7 @@ function renderRulesDefault() {
     {
       title: 'Game Modes',
       items: [
-        '🤖 Play with Computer – Challenge the AI at Easy, Medium, or Hard difficulty.',
+        '🤖 Play with Computer – Challenge the AI at Easy, Medium, Hard, or Adaptive difficulty.',
         '🌐 Play with Friends – Match with a random opponent online, or send an invite link.'
       ]
     },
@@ -3464,8 +3767,10 @@ function renderRulesDefault() {
 function openBattleScreen(tab = 'matchmaking') {
   showScreen('battle');
   setBottomNavActive('battle');
-  switchBattleTab(tab, true);
-  initBattleTournamentUi();
+  switchBattleTab(tab, tab !== 'tournament');
+  if (tab === 'tournament') {
+    initBattleTournamentUi();
+  }
 }
 
 function switchBattleTab(tab, skipInit = false) {
@@ -3474,12 +3779,10 @@ function switchBattleTab(tab, skipInit = false) {
   document.getElementById('battle-tab-tournament')?.classList.toggle('active', battleActiveTab === 'tournament');
   document.getElementById('battle-panel-matchmaking')?.classList.toggle('hidden', battleActiveTab !== 'matchmaking');
   document.getElementById('battle-panel-tournament')?.classList.toggle('hidden', battleActiveTab !== 'tournament');
-  
+
   if (battleActiveTab === 'matchmaking') {
-    // Clean up tournament listeners when switching away from tournament tab
     cleanupTournamentBattleListeners();
   } else if (!skipInit && battleActiveTab === 'tournament') {
-    // Attach tournament listeners when switching to tournament tab
     initBattleTournamentUi();
   }
 }
@@ -3487,11 +3790,10 @@ function switchBattleTab(tab, skipInit = false) {
 async function initBattleTournamentUi() {
   if (!db || !currentUser.id) return;
   try {
-    // Show tournament guide on first visit
     if (!localStorage.getItem('hasSeenTournamentGuide')) {
       document.getElementById('tournamentGuideModal')?.classList.remove('hidden');
     }
-    
+
     activeTournamentMeta = await ensureCurrentTournament();
     renderTournamentMeta(activeTournamentMeta);
     listenToCurrentTournament();
@@ -3544,21 +3846,12 @@ function buildFreshTournamentMeta(season) {
 
 function listenToCurrentTournament() {
   if (!db) return;
-  
-  console.log('[Tournament] Initializing tournament listeners');
-  
-  // PHASE 2: Listen to tournament metadata
+
   const currentRef = db.ref('tournaments/current');
   attachListener('tournamentCurrent', currentRef, 'value', snap => {
     try {
       const tournament = snap.val() || null;
-      console.log('[Tournament] Tournament meta updated:', { id: tournament?.id, season: tournament?.season, playerCount: tournament?.playerCount });
-      
-      // PHASE 2: Validate tournament data before using
-      if (tournament && typeof tournament !== 'object') {
-        console.warn('[Tournament] Invalid tournament data:', tournament);
-        return;
-      }
+      if (tournament && typeof tournament !== 'object') return;
       activeTournamentMeta = tournament;
       renderTournamentMeta(tournament);
     } catch (err) {
@@ -3566,41 +3859,28 @@ function listenToCurrentTournament() {
     }
   });
 
-  // PHASE 2: Listen to top 10 leaderboard
   const topRef = db.ref('tournaments/current/leaderboard').orderByChild('points').limitToLast(10);
   attachListener('tournamentTop10', topRef, 'value', snap => {
     try {
-      console.log('[Tournament] Leaderboard snapshot received, numChildren:', snap.numChildren());
       const rows = [];
       snap.forEach(child => {
         const val = child.val() || {};
         const uid = child.key;
-        console.log('[Tournament] Leaderboard entry:', { uid, points: val.points, wins: val.wins, losses: val.losses, name: val.name });
-        
-        // PHASE 2: Validate leaderboard row data - uid from key, points from value
         if (uid && typeof val.points === 'number') {
           rows.push({ uid, ...val });
-        } else {
-          console.warn('[Tournament] Invalid leaderboard row:', { uid, points: val.points, type: typeof val.points });
         }
       });
-      console.log('[Tournament] Raw leaderboard rows before sorting:', rows.length);
       rows.sort((a, b) => (b.points || 0) - (a.points || 0));
-      console.log('[Tournament] Sorted leaderboard:', rows.slice(0, 3).map(r => ({ uid: r.uid, points: r.points, name: r.name })));
       renderTournamentTop10(rows);
     } catch (err) {
       console.error('[Tournament] Error processing top 10:', err);
     }
   });
 
-  // PHASE 2: Listen to current user's tournament row
   const myRef = db.ref('tournaments/current/leaderboard/' + currentUser.id);
   attachListener('tournamentMyRow', myRef, 'value', snap => {
     try {
       const myData = snap.exists() ? snap.val() : null;
-      console.log('[Tournament] My row updated:', myData ? { points: myData.points, wins: myData.wins, losses: myData.losses } : null);
-      
-      // PHASE 2: Validate user's leaderboard row
       hasJoinedCurrentTournament = !!myData;
       updateTournamentJoinButton();
       updateTournamentMyRankCard(myData);
@@ -3608,8 +3888,6 @@ function listenToCurrentTournament() {
       console.error('[Tournament] Error processing user row:', err);
     }
   });
-  
-  console.log('[Tournament] Tournament listeners attached successfully');
 }
 
 function cleanupTournamentBattleListeners() {
@@ -3632,9 +3910,18 @@ function renderTournamentMeta(meta) {
   startTournamentCountdown(meta?.endAt || null);
 }
 
+function isTournamentEnded(meta = activeTournamentMeta) {
+  return Boolean(meta?.endAt && meta.endAt <= Date.now());
+}
+
 function updateTournamentJoinButton() {
   const btn = document.getElementById('tournamentJoinBtn');
   if (!btn) return;
+  if (isTournamentEnded()) {
+    btn.textContent = 'Tournament Ended';
+    btn.disabled = true;
+    return;
+  }
   btn.textContent = hasJoinedCurrentTournament ? 'Joined ✓' : 'Join Tournament';
   btn.disabled = hasJoinedCurrentTournament;
 }
@@ -3653,7 +3940,8 @@ function startTournamentCountdown(endAt) {
     }
     const diff = endAt - Date.now();
     if (diff <= 0) {
-      el.textContent = 'Ended';
+      el.textContent = 'Season Ended';
+      updateTournamentJoinButton();
       const tid = activeTournamentMeta?.id;
       if (tid && tournamentEndHandledForId !== tid) {
         tournamentEndHandledForId = tid;
@@ -3803,7 +4091,7 @@ function renderTournamentTop10(rows) {
   list.innerHTML = '';
   rows.slice(0, 10).forEach((row, idx) => {
     const name = row.name || 'Player';
-    const letter = name.trim().charAt(0).toUpperCase() || 'P';
+    const letter = getFirstGrapheme(name);
     const item = document.createElement('div');
     item.className = 'tournament-top-row' + (row.uid === currentUser.id ? ' me' : '');
 
@@ -3824,12 +4112,12 @@ function renderTournamentTop10(rows) {
     points.className = 'tournament-top-points';
     const pointsValue = row.points || 0;
     points.textContent = String(pointsValue) + ' pts';
-    points.title = 'Points: ' + pointsValue; // Tooltip for debugging
+    points.title = 'Points: ' + pointsValue;
 
     const record = document.createElement('div');
     record.className = 'tournament-top-record';
     record.textContent = 'W' + (row.wins || 0) + '/L' + (row.losses || 0);
-    record.title = 'Wins: ' + (row.wins || 0) + ', Losses: ' + (row.losses || 0); // Tooltip
+    record.title = 'Wins: ' + (row.wins || 0) + ', Losses: ' + (row.losses || 0);
 
     item.appendChild(rank);
     item.appendChild(avatar);
@@ -3837,39 +4125,23 @@ function renderTournamentTop10(rows) {
     item.appendChild(points);
     item.appendChild(record);
     list.appendChild(item);
-    
-    if (row.uid === currentUser.id) {
-      console.log('[Tournament] Current user in leaderboard at position', idx + 1, 'with', pointsValue, 'points');
-    }
   });
-  
-  console.log('[Tournament] Rendered', Math.min(rows.length, 10), 'leaderboard entries');
 }
 
 async function updateTournamentMyRankCard(myData) {
   const rankEl = document.getElementById('tournamentMyRank');
   const pointsEl = document.getElementById('tournamentMyPoints');
   const recordEl = document.getElementById('tournamentMyRecord');
-  if (!rankEl || !pointsEl || !recordEl) {
-    console.warn('[Tournament] My rank card elements not found');
-    return;
-  }
+  if (!rankEl || !pointsEl || !recordEl) return;
 
   if (!myData) {
-    console.log('[Tournament] User not in tournament yet');
     rankEl.textContent = '#–';
     pointsEl.textContent = '0 pts';
     recordEl.textContent = 'W0 / L0';
     return;
   }
 
-  console.log('[Tournament] Updating my rank card:', myData);
-
-  // Use stored points value from leaderboard entry
-  // (which should be pre-calculated by awardTournamentPointsForRoom)
-  const points = myData.points || calculatePoints(myData);
-  console.log('[Tournament] My points from leaderboard:', myData.points, 'calculated:', calculatePoints(myData), 'using:', points);
-  
+  const points = myData.points ?? calculatePoints(myData);
   pointsEl.textContent = points + ' pts';
   recordEl.textContent = 'W' + (myData.wins || 0) + ' / L' + (myData.losses || 0);
 
@@ -3880,7 +4152,6 @@ async function updateTournamentMyRankCard(myData) {
       .once('value');
     const myRank = higherSnap.numChildren() + 1;
     rankEl.textContent = '#' + myRank;
-    console.log('[Tournament] My rank is:', myRank, '(', higherSnap.numChildren(), 'players with higher points)');
   } catch (e) {
     console.error('[Tournament] Error calculating rank:', e);
     rankEl.textContent = '#–';
@@ -3888,102 +4159,49 @@ async function updateTournamentMyRankCard(myData) {
 }
 
 async function awardTournamentPointsForRoom(activeRoomId, room, roomOutcome) {
-  if (!db || !activeRoomId || !room || !room.players || gameMode !== 'online') {
-    console.log('[Tournament] Skipping award - db:', !!db, 'roomId:', activeRoomId, 'room:', !!room, 'gameMode:', gameMode, 'hasJoined:', hasJoinedCurrentTournament);
-    return;
-  }
-  
-  if (!hasJoinedCurrentTournament) {
-    console.log('[Tournament] User not in tournament - skipping award');
-    return;
-  }
-  
-  const matchId = room.stats?.matchId;
-  if (!matchId) {
-    console.warn('[Tournament] No matchId found in room.stats:', room.stats);
-    return;
-  }
+  if (!db || !activeRoomId || !room || !room.players || gameMode !== 'online') return;
+  if (!hasJoinedCurrentTournament) return;
 
-  console.log('[Tournament] Starting points award for matchId:', matchId, 'room:', activeRoomId);
+  const matchId = room.stats?.matchId;
+  if (!matchId) return;
 
   try {
-    // PHASE 2: Validate tournament is active before awarding
     const tourSnap = await db.ref('tournaments/current').once('value');
-    if (!tourSnap.exists()) {
-      console.log('[Tournament] No active tournament - skipping award');
-      return;
-    }
+    if (!tourSnap.exists()) return;
     const tournament = tourSnap.val() || {};
-    console.log('[Tournament] Tournament state:', { id: tournament.id, season: tournament.season, endAt: tournament.endAt, now: Date.now() });
-    
-    if (tournament.endAt && tournament.endAt <= Date.now()) {
-      console.log('[Tournament] Tournament ended - skipping award');
-      return;
-    }
+    if (tournament.endAt && tournament.endAt <= Date.now()) return;
 
-    // PHASE 4: Validate board state before awarding
-    if (!validateBoardState(room.board)) {
-      console.error('[Tournament] Invalid board state - rejecting award');
-      return;
-    }
-
-    // PHASE 4: Validate winner matches board state
+    if (!validateBoardState(room.board)) return;
     const boardCheck = checkWinner(room.board);
-    if (!boardCheck || boardCheck.winner !== room.winner) {
-      console.error('[Tournament] Winner mismatch - rejecting award. Expected:', boardCheck?.winner, 'Got:', room.winner);
-      return;
-    }
+    if (!boardCheck || boardCheck.winner !== room.winner) return;
 
-    // PHASE 2: Duplicate award prevention with guard transaction
     const guardRef = db.ref('rooms/' + activeRoomId + '/stats/tournamentAwardedMatchId');
     const guardResult = await guardRef.transaction(current => {
-      console.log('[Tournament] Guard check - current value:', current, 'matchId:', matchId);
-      if (current === matchId) return undefined; // Already awarded
+      if (current === matchId) return undefined;
       return matchId;
     });
-    
-    if (!guardResult.committed) {
-      console.log('[Tournament] Award already processed for matchId:', matchId, 'existing value:', guardResult.snapshot?.val());
-      return;
-    }
+    if (!guardResult.committed) return;
 
     const players = [
       { mark: 'X', data: room.players.X },
       { mark: 'O', data: room.players.O }
     ].filter(p => p?.data?.id);
 
-    if (players.length === 0) {
-      console.warn('[Tournament] No valid players in room:', activeRoomId);
-      return;
-    }
+    if (players.length === 0) return;
 
-    console.log('[Tournament] Processing', players.length, 'players for award');
-
-    // PHASE 2: Award each player their tournament points
     for (const player of players) {
       const uid = player.data.id;
       if (!uid) continue;
 
       try {
-        console.log('[Tournament] Processing player:', uid, 'mark:', player.mark);
-
-        // PHASE 2: Check if player is in tournament
         const playerSnap = await db.ref('tournaments/current/players/' + uid).once('value');
-        if (!playerSnap.exists()) {
-          console.log('[Tournament] Player not in tournament:', uid);
-          continue;
-        }
+        if (!playerSnap.exists()) continue;
 
         const playerData = playerSnap.val() || {};
-        console.log('[Tournament] Current player data:', { uid, wins: playerData.wins, losses: playerData.losses, draws: playerData.draws, best_streak: playerData.best_streak });
-        
         const outcome = (room.winner === 'draw')
           ? 'draw'
           : (room.winner === player.mark ? 'win' : 'lose');
 
-        console.log('[Tournament] Outcome for player', uid, ':', outcome, '(winner:', room.winner, ', mark:', player.mark, ')');
-
-        // PHASE 2: Update player stats
         const updates = {
           name: player?.data?.name || 'Player',
           updatedAt: Date.now()
@@ -3992,31 +4210,31 @@ async function awardTournamentPointsForRoom(activeRoomId, room, roomOutcome) {
         if (outcome === 'lose') updates.losses = firebase.database.ServerValue.increment(1);
         if (outcome === 'draw') updates.draws = firebase.database.ServerValue.increment(1);
 
-        console.log('[Tournament] Updating player stats:', { uid, updates });
-        try {
-          await db.ref('tournaments/current/players/' + uid).update(updates);
-          console.log('[Tournament] Player stats updated successfully:', uid);
-        } catch (updateErr) {
-          console.error('[Tournament] Failed to update player stats for', uid, ':', updateErr?.message || updateErr);
-          throw updateErr;
-        }
-        
-        // PHASE 2: Calculate new points from updated stats
-        const newWins = (playerData.wins || 0) + (outcome === 'win' ? 1 : 0);
-        const newLosses = (playerData.losses || 0) + (outcome === 'lose' ? 1 : 0);
-        const newDraws = (playerData.draws || 0) + (outcome === 'draw' ? 1 : 0);
+        await db.ref('tournaments/current/players/' + uid).update(updates);
+
+        const prevWins = playerData.wins || 0;
+        const prevLosses = playerData.losses || 0;
+        const prevDraws = playerData.draws || 0;
         const bestStreak = playerData.best_streak || 0;
-        
+
+        const oldPoints = calculatePoints({
+          wins: prevWins,
+          losses: prevLosses,
+          draws: prevDraws,
+          best_streak: bestStreak
+        });
+
+        const newWins = prevWins + (outcome === 'win' ? 1 : 0);
+        const newLosses = prevLosses + (outcome === 'lose' ? 1 : 0);
+        const newDraws = prevDraws + (outcome === 'draw' ? 1 : 0);
+
         const newPoints = calculatePoints({
           wins: newWins,
           losses: newLosses,
           draws: newDraws,
           best_streak: bestStreak
         });
-        
-        console.log('[Tournament] Calculated new points:', { uid, newWins, newLosses, newDraws, bestStreak, newPoints });
 
-        // PHASE 2: Update leaderboard entry (use name from player stats or fall back to room data)
         const leaderboardUpdate = {
           uid,
           name: playerData.name || player?.data?.name || 'Player',
@@ -4027,53 +4245,21 @@ async function awardTournamentPointsForRoom(activeRoomId, room, roomOutcome) {
           points: newPoints,
           updatedAt: Date.now()
         };
-        
-        console.log('[Tournament] Updating leaderboard:', leaderboardUpdate);
-        try {
-          await db.ref('tournaments/current/leaderboard/' + uid).update(leaderboardUpdate);
-          console.log('[Tournament] Leaderboard updated successfully:', { uid, points: newPoints });
-        } catch (lbErr) {
-          console.error('[Tournament] Failed to update leaderboard for', uid, ':', lbErr?.message || lbErr);
-          throw lbErr;
-        }
 
-        // Show toast for current player only
+        await db.ref('tournaments/current/leaderboard/' + uid).update(leaderboardUpdate);
+
         if (uid === currentUser.id) {
-          let message = '';
-          if (outcome === 'win') {
-            message = `🏆 +${newPoints} tournament points!`;
-          } else if (outcome === 'draw') {
-            message = `🤝 +${newPoints} tournament points!`;
-          } else {
-            // For losses, calculate the actual point change from this loss
-            const oldLosses = newLosses - 1;
-            const oldPoints = calculatePoints({
-              wins: newWins,
-              losses: oldLosses,
-              draws: newDraws,
-              best_streak: bestStreak
-            });
-            const pointDelta = newPoints - oldPoints;
-            // For losses, pointDelta should be negative; show absolute value with minus sign
-            message = `📉 ${pointDelta > 0 ? '+' : ''}${pointDelta} tournament points`;
-          }
-          showToast(message);
-          console.log('[Tournament] Toast shown for current user:', currentUser.id, 'outcome:', outcome, 'newPoints:', newPoints);
+          const pointDelta = newPoints - oldPoints;
+          const prefix = pointDelta >= 0 ? '+' : '';
+          const icon = outcome === 'win' ? '🏆' : (outcome === 'draw' ? '🤝' : '📉');
+          showToast(`${icon} ${prefix}${pointDelta} tournament points!`);
         }
-
-        console.log('[Tournament] Successfully awarded to', uid, 'outcome:', outcome, 'newPoints:', newPoints);
       } catch (playerErr) {
         console.error('[Tournament] Error awarding to player', uid, ':', playerErr?.message || playerErr);
-        // PHASE 2: Continue with next player rather than stopping
       }
     }
-    
-    console.log('[Tournament] Points award completed for matchId:', matchId);
   } catch (e) {
-    // PHASE 2: Better error logging instead of silent failure
-    console.error('[Tournament] Award error:', e?.message || e, 'stack:', e?.stack);
-    // Still silently fail to prevent blocking gameplay if tournament system has issues
-    // but log the error for debugging
+    console.error('[Tournament] Award error:', e?.message || e);
   }
 }
 
@@ -4300,6 +4486,8 @@ function cancelBattleSearch() {
 }
 
 function startBotGame() {
+  clearTimeout(aiTurnTimer);
+  aiTurnTimer = null;
   activeBattleTournamentId = null;
   hideBattleModal();
 
@@ -4307,15 +4495,15 @@ function startBotGame() {
   const countryIdx  = Math.floor(Math.random() * BOT_COUNTRIES.length);
   const botName     = countryToFlag(BOT_COUNTRIES[countryIdx]) + ' ' + BOT_NAMES[botIdx];
 
-  gameMode     = 'ai';
-  xpAwarded    = false;
-  playerMark   = 'X';
-  playerXWins  = 0;
-  playerOWins  = 0;
-  board        = Array(9).fill('');
-  currentTurn  = 'X';
-  gameOver     = false;
-  aiDifficulty = 'medium';
+  gameMode      = 'ai';
+  xpAwarded     = false;
+  playerMark    = 'X';
+  playerXWins   = 0;
+  playerOWins   = 0;
+  board         = Array(9).fill('');
+  currentTurn   = 'X';
+  gameOver      = false;
+  botDifficulty = 'medium';
   battleBotName = botName;
 
   document.getElementById('difficulty-container').classList.add('hidden');
@@ -4375,11 +4563,11 @@ function openSettings() {
     db.ref('users/' + currentUser.id).once('value').then(snap => {
       if (!snap.exists()) return;
       const d = snap.val();
-      currentUser.xp     = d.xp     || currentUser.xp;
-      currentUser.wins   = d.wins   || currentUser.wins;
-      currentUser.losses = d.losses || currentUser.losses;
-      currentUser.draws  = d.draws  || currentUser.draws;
-      currentUser.games  = d.games  || currentUser.games;
+      currentUser.xp     = d.xp     ?? currentUser.xp;
+      currentUser.wins   = d.wins   ?? currentUser.wins;
+      currentUser.losses = d.losses ?? currentUser.losses;
+      currentUser.draws  = d.draws  ?? currentUser.draws;
+      currentUser.games  = d.games  ?? currentUser.games;
       populateSettingsStats();
     }).catch(e => console.warn('Settings stats error:', e));
   }
@@ -4401,8 +4589,8 @@ function populateSettingsStats() {
   bar.parentElement.setAttribute('aria-valuenow', progress);
 
   document.getElementById('settings-wins').textContent   = currentUser.wins   || 0;
-  document.getElementById('settings-losses').textContent = currentUser.losses  || 0;
-  document.getElementById('settings-draws').textContent  = currentUser.draws   || 0;
+  document.getElementById('settings-losses').textContent = currentUser.losses || 0;
+  document.getElementById('settings-draws').textContent  = currentUser.draws  || 0;
 }
 
 function closeSettings() {
@@ -4459,7 +4647,9 @@ function getAdminTelegramId() {
 }
 
 function getAdminHeaders(json = true) {
-  const headers = { 'x-telegram-id': String(getAdminTelegramId()) };
+  const headers = { 'x-telegram-id': String(getAdminTelegramId() || '') };
+  const initData = window.Telegram?.WebApp?.initData;
+  if (initData) headers['x-telegram-init-data'] = initData;
   if (json) headers['Content-Type'] = 'application/json';
   return headers;
 }
@@ -4470,8 +4660,9 @@ function isAdminUser() {
 
 /** Fire-and-forget Telegram push to one user (self or admin). */
 function sendAutoNotification(userId, message, autoType = 'auto') {
+  const tg = window.Telegram?.WebApp;
   const telegramId = getAdminTelegramId();
-  if (!telegramId || !userId || !message) return;
+  if (!telegramId || !tg?.initData || !userId || !message) return;
   fetch(`${BACKEND_URL}/api/send-notification`, {
     method: 'POST',
     headers: getAdminHeaders(),
@@ -4568,14 +4759,11 @@ function openAdminPanel() {
     return;
   }
 
-  document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
-  adminScreen.classList.remove('hidden');
+  showScreen('admin');
   loadAdminPanelData();
 }
 
 function closeAdminPanel() {
-  const adminScreen = document.getElementById('screen-admin');
-  if (adminScreen) adminScreen.classList.add('hidden');
   setBottomNavActive('home');
   showScreen('home');
 }
@@ -4795,28 +4983,24 @@ async function executeAdminBroadcast() {
 
 async function sendAdminTestNotification() {
   try {
-    const telegramId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    const telegramId = getAdminTelegramId();
     if (!telegramId) {
       showToast('Telegram ID not available');
       return;
     }
-    
+
     const response = await fetch(`${BACKEND_URL}/api/admin-send-test`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-telegram-id': String(telegramId)
-      },
+      headers: getAdminHeaders(),
       body: JSON.stringify({
         userId: currentUser.id,
         message: '🧪 Test Notification from Admin Panel\n\nIf you see this, notifications are working!',
         templateName: 'test'
       })
     });
-    
+
     if (response.ok) {
-      const data = await response.json();
-      console.log('[Admin] Test sent:', data);
+      await response.json();
       showToast('✓ Test notification sent!');
       loadAdminPanelData();
     } else {
@@ -4831,65 +5015,58 @@ async function sendAdminTestNotification() {
 
 async function retryAdminFailedSends() {
   try {
-    const telegramId = window.Telegram?.WebApp?.initDataUnsafe?.user?.id;
+    const telegramId = getAdminTelegramId();
     if (!telegramId) {
       showToast('Telegram ID not available');
       return;
     }
-    
+
     showToast('🔄 Retrying failed sends...');
-    
-    // Fetch recent logs to find failed sends from the last 24 hours
-    const response = await fetch(`${BACKEND_URL}/api/admin-stats`, {
-      headers: {
-        'x-telegram-id': String(telegramId)
-      }
+
+    const statsRes = await fetch(`${BACKEND_URL}/api/admin-stats`, {
+      headers: getAdminHeaders(false)
     });
-    if (!response.ok) {
+    if (!statsRes.ok) {
       showToast('Failed to fetch recent logs');
       return;
     }
-    
-    const data = await response.json();
+
+    const data = await statsRes.json();
     if (!data.stats || !data.stats.recentLogs) {
       showToast('No recent logs found');
       return;
     }
-    
+
     const failedLogs = data.stats.recentLogs.filter(log => !log.success);
     if (failedLogs.length === 0) {
       showToast('✓ No failed sends to retry');
       return;
     }
-    
+
     let retryCount = 0;
-    
+
     for (const log of failedLogs) {
       try {
-        // Attempt to resend to failed users
-        const response = await fetch(`${BACKEND_URL}/api/admin-send-test`, {
+        const retryRes = await fetch(`${BACKEND_URL}/api/admin-send-test`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-telegram-id': String(telegramId)
-          },
+          headers: getAdminHeaders(),
           body: JSON.stringify({
             userId: log.uid,
             message: log.message || 'Retry notification',
             templateName: log.templateUsed || 'dailyReminder'
           })
         });
-        
-        if (response.ok) {
+
+        if (retryRes.ok) {
           retryCount++;
         }
       } catch (e) {
         console.error('[Admin] Error retrying failed send:', e.message);
       }
     }
-    
+
     showToast(`✓ Retried ${retryCount}/${failedLogs.length} failed sends`);
-    loadAdminStats(); // Refresh stats
+    loadAdminStats();
   } catch (e) {
     console.error('[Admin] Error retrying failed sends:', e.message);
     showToast('Error retrying failed sends');
@@ -4958,18 +5135,31 @@ async function loadProfile() {
 
     const merged = {
       name:           d.name           || currentUser.name,
-      xp:             d.xp             || currentUser.xp             || 0,
-      wins:           d.wins           || currentUser.wins           || 0,
-      losses:         d.losses         || currentUser.losses         || 0,
-      draws:          d.draws          || currentUser.draws          || 0,
-      games:          d.games          || currentUser.games          || 0,
-      best_streak:    d.best_streak    || 0,
-      current_streak: d.current_streak || 0,
-      coins:          d.coins          || 0
+      xp:             d.xp             ?? currentUser.xp             ?? 0,
+      wins:           d.wins           ?? currentUser.wins           ?? 0,
+      losses:         d.losses         ?? currentUser.losses         ?? 0,
+      draws:          d.draws          ?? currentUser.draws          ?? 0,
+      games:          d.games          ?? currentUser.games          ?? 0,
+      best_streak:    d.best_streak    ?? 0,
+      current_streak: d.current_streak ?? 0,
+      coins:          d.coins          ?? 0,
+      lastDailyLoginClaimDate: d.lastDailyLoginClaimDate || '',
+      referralCount:  d.referralCount  ?? 0
     };
 
     const achievements = d.achievements || {};
     renderProfileUI(merged, achievements);
+
+    // Load & render match history from RTDB if present
+    if (d.matchHistory && typeof d.matchHistory === 'object') {
+      const historyList = Object.values(d.matchHistory)
+        .filter(Boolean)
+        .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+        .slice(0, 10);
+      renderMatchHistory(historyList);
+    } else {
+      renderMatchHistory();
+    }
 
     // Load referral stats
     db.ref('users/' + currentUser.id + '/referralCount')
@@ -4997,7 +5187,8 @@ async function loadProfile() {
             level: Math.floor((merged.xp || 0) / 100),
             referralCount: count
           },
-          getClaimedAchievementIds(achievements)
+          getClaimedAchievementIds(achievements),
+          merged
         );
       });
   } catch (e) {
@@ -5047,8 +5238,11 @@ function renderProfileUI(data, achievements) {
   document.getElementById('profile-streak').textContent  = streak;
 
   // Coins — sync in-memory value then update all display elements
-  userCoins = data.coins || userCoins;
+  userCoins = data.coins ?? userCoins;
   updateCoinsDisplay();
+
+  // Render match history (cached/local fallback before Firebase resolves)
+  renderMatchHistory();
 
   // Achievements
   renderAchievements(
@@ -5190,7 +5384,8 @@ async function claimAchievement(achievementId) {
         {
           method: "POST",
           headers: {
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "x-telegram-init-data": window.Telegram?.WebApp?.initData || ""
           },
           body: JSON.stringify({
             userId: uid,
@@ -5202,9 +5397,13 @@ async function claimAchievement(achievementId) {
 
       if (!data.isMember) {
         showToast("Join @tictactoeclub first!");
-        window.Telegram?.WebApp?.openTelegramLink(
-          "https://t.me/tictactoeclub"
-        );
+        if (window.Telegram?.WebApp?.initData && window.Telegram?.WebApp?.openTelegramLink) {
+          window.Telegram.WebApp.openTelegramLink(
+            "https://t.me/tictactoeclub"
+          );
+        } else {
+          window.open("https://t.me/tictactoeclub", "_blank", "noopener,noreferrer");
+        }
         return;
       }
 
@@ -5247,7 +5446,7 @@ function renderStore() {
   const balanceEl = document.getElementById(
     "storeCoinsBalance"
   );
-  if (balanceEl) balanceEl.innerText = userCoins;
+  if (balanceEl) balanceEl.innerText = userCoins + " coins";
 
   if (coinsGrid) {
     coinsGrid.innerHTML = "";
@@ -5458,12 +5657,14 @@ async function buyWithStars(itemId) {
   }
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (tgApp.initData) headers["x-telegram-init-data"] = tgApp.initData;
     // Get invoice from backend
     const response = await fetch(
       BACKEND_URL + "/api/create-invoice",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           wallpaperId: itemId,
           userId: uid
@@ -5480,6 +5681,10 @@ async function buyWithStars(itemId) {
     tgApp.openInvoice(data.invoiceLink, (status) => {
       if (status === "paid") {
         ownedItems.add(itemId);
+        if (uid && db) {
+          db.ref("users/" + uid + "/ownedItems/" + itemId)
+            .set(true).catch(() => {});
+        }
         activateItem(itemId);
         showToast(item.name + " unlocked!");
         renderStore();
@@ -5623,40 +5828,36 @@ function applyBorder(borderId) {
 }
 
 function applyXpBoostIndicator(expiry) {
-  // Show boost active indicator on XP bar
-  const xpBar = document.querySelector(
-    ".xp-bar, .xp-progress-fill, #xpBar"
-  );
-  if (xpBar) {
+  // Show boost active indicator on all XP bar fills
+  const xpBars = document.querySelectorAll(".xp-bar-fill");
+  xpBars.forEach(xpBar => {
     xpBar.style.background =
       "linear-gradient(90deg, #fbbf24, #f59e0b)";
     xpBar.title = "XP Boost active!";
-  }
-  // Update any boost indicator element
-  const boostEl = document.getElementById(
-    "xpBoostIndicator"
-  );
+  });
+  // Update boost indicator pill
+  const boostEl = document.getElementById("xpBoostIndicator");
   if (boostEl) {
     const remaining = Math.max(0,
       Math.ceil((expiry - Date.now()) / 3600000)
     );
     boostEl.innerText = "⚡ " + remaining + "h boost";
-    boostEl.style.display = "block";
+    boostEl.classList.remove("hidden");
+    boostEl.style.display = "";
   }
 }
 
 function clearXpBoostIndicator() {
-  const xpBar = document.querySelector(
-    ".xp-bar, .xp-progress-fill, #xpBar"
-  );
-  if (xpBar) {
+  const xpBars = document.querySelectorAll(".xp-bar-fill");
+  xpBars.forEach(xpBar => {
     xpBar.style.background = "";
     xpBar.title = "";
-  }
+  });
   const boostEl = document.getElementById("xpBoostIndicator");
   if (boostEl) {
     boostEl.innerText = "";
-    boostEl.style.display = "none";
+    boostEl.classList.add("hidden");
+    boostEl.style.display = "";
   }
 }
 
@@ -5760,7 +5961,9 @@ async function purchaseWithCoins(wallpaper) {
 function getReferralLink() {
   const uid = ensureNormalizedUserId();
   if (!uid) return null;
-  return 'https://t.me/Tictocgame22_bot/Play'
+  const bot = (typeof REFERRAL_BOT_USERNAME === 'string' && REFERRAL_BOT_USERNAME) || 'Tictocgame22_bot';
+  const app = (typeof TELEGRAM_MINI_APP_NAME === 'string' && TELEGRAM_MINI_APP_NAME) || 'Play';
+  return 'https://t.me/' + bot + '/' + app
     + '?startapp=ref_' + uid;
 }
 
@@ -5773,7 +5976,7 @@ function shareReferralLink() {
     + encodeURIComponent(link)
     + '&text=' + encodeURIComponent(text);
 
-  if (window.Telegram?.WebApp?.openTelegramLink) {
+  if (window.Telegram?.WebApp?.initData && window.Telegram?.WebApp?.openTelegramLink) {
     window.Telegram.WebApp.openTelegramLink(shareUrl);
   } else {
     navigator.clipboard.writeText(link)
@@ -5834,9 +6037,13 @@ window.addEventListener('beforeunload', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    if (inBattleQueue && queueRef) {
-      queueRef.remove().catch(() => {});
-      inBattleQueue = false;
+    if (inBattleQueue) {
+      if (typeof cancelBattleSearch === 'function') {
+        cancelBattleSearch();
+      } else if (queueRef) {
+        queueRef.remove().catch(() => {});
+        inBattleQueue = false;
+      }
     }
   }
 });

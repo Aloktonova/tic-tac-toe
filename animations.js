@@ -43,6 +43,7 @@ class SoundEngine {
   init() {
     if (this.initialized) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
     this.ctx = new AudioContext();
 
     // Master gain (overall volume)
@@ -60,34 +61,13 @@ class SoundEngine {
     this.musicGain.gain.value = this.musicVolume;
     this.musicGain.connect(this.masterGain);
 
-    // Simple reverb for music
-    this.reverb = this.createReverb();
-    this.reverb.connect(this.musicGain);
-
     this.initialized = true;
-  }
-
-  createReverb() {
-    const convolver = this.ctx.createConvolver();
-    const rate = this.ctx.sampleRate;
-    const length = rate * 1.5; // 1.5 seconds
-    const impulse = this.ctx.createBuffer(2, length, rate);
-
-    for (let ch = 0; ch < 2; ch++) {
-      const channel = impulse.getChannelData(ch);
-      for (let i = 0; i < length; i++) {
-        const decay = Math.pow(1 - i / length, 2);
-        channel[i] = (Math.random() * 2 - 1) * decay * 0.5;
-      }
-    }
-    convolver.buffer = impulse;
-    return convolver;
   }
 
   ensureRunning() {
     if (!this.initialized) this.init();
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
@@ -331,7 +311,7 @@ class BackgroundMusic {
   }
 
   start() {
-    if (this.playing || !this.sfx.musicEnabled) return;
+    if (this.playing || !this.sfx.musicEnabled || !this.sfx.ctx) return;
     this.playing = true;
     this.nextNoteTime = this.sfx.ctx.currentTime + 0.1;
     this.scheduler();
@@ -344,7 +324,7 @@ class BackgroundMusic {
   }
 
   scheduler() {
-    if (!this.playing) return;
+    if (!this.playing || !this.sfx.ctx) return;
     while (this.nextNoteTime < this.sfx.ctx.currentTime + this.scheduleAheadTime) {
       this.scheduleNote(this.nextNoteTime);
       this.nextNote();
@@ -438,8 +418,10 @@ class ParticleSystem {
     this.canvas.id = 'particle-overlay';
     this.canvas.style.cssText = `
       position: fixed;
-      top: 0; left: 0;
+      top: 0; left: 50%;
+      transform: translateX(-50%);
       width: 100%; height: 100%;
+      max-width: 480px;
       pointer-events: none;
       z-index: 9999;
     `;
@@ -450,8 +432,11 @@ class ParticleSystem {
   }
 
   resize() {
-    const w = window.innerWidth;
+    const appEl = document.getElementById('app');
+    const w = appEl ? Math.min(appEl.getBoundingClientRect().width || window.innerWidth, 480) : Math.min(window.innerWidth, 480);
     const h = window.innerHeight;
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
     this.canvas.width = w * this.dpr;
     this.canvas.height = h * this.dpr;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -634,28 +619,36 @@ class ParticleSystem {
 
 class AnimationController {
   constructor() {
-    this.board = document.getElementById('board');
+    this.board = document.getElementById('game-board');
     this.cells = [];
+    this._transitionTimerA = null;
+    this._transitionTimerB = null;
+    this._winTimers = [];
+    this._entranceTimers = [];
+    this._scoreTimers = new WeakMap();
     this.initHoverTracking();
   }
 
-  // Track mouse position for cell glow effect
+  // Track mouse position for cell glow effect (scoped to #game-board)
   initHoverTracking() {
-    document.addEventListener('mousemove', (e) => {
-      document.querySelectorAll('.cell').forEach(cell => {
-        const rect = cell.getBoundingClientRect();
-        const x = ((e.clientX - rect.left) / rect.width) * 100;
-        const y = ((e.clientY - rect.top) / rect.height) * 100;
-        cell.style.setProperty('--mx', `${x}%`);
-        cell.style.setProperty('--my', `${y}%`);
-      });
+    const board = this.board || document.getElementById('game-board');
+    if (!board) return;
+    board.addEventListener('mousemove', (e) => {
+      const cell = e.target.closest('.cell');
+      if (!cell) return;
+      const rect = cell.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      cell.style.setProperty('--mx', `${x}%`);
+      cell.style.setProperty('--my', `${y}%`);
     });
   }
 
   // Animate mark placement (X or O)
-  animateMarkPlacement(cell, player) {
+  animateMarkPlacement(cell) {
+    if (!cell) return;
     cell.classList.add('mark-placing');
-    // Remove the class after animation completes
     setTimeout(() => {
       cell.classList.remove('mark-placing');
       cell.classList.add('mark-placed');
@@ -664,15 +657,19 @@ class AnimationController {
 
   // Animate winning cells
   animateWin(cells) {
+    this.clearWin();
     cells.forEach((cell, i) => {
-      setTimeout(() => {
+      const t = setTimeout(() => {
         cell.classList.add('winner');
       }, i * 80);
+      this._winTimers.push(t);
     });
   }
 
   // Remove win animation
   clearWin() {
+    this._winTimers.forEach(t => clearTimeout(t));
+    this._winTimers = [];
     document.querySelectorAll('.cell.winner').forEach(cell => {
       cell.classList.remove('winner');
     });
@@ -680,6 +677,7 @@ class AnimationController {
 
   // Shake cell for invalid move
   shakeCell(cell) {
+    if (!cell) return;
     cell.classList.remove('shake');
     void cell.offsetWidth; // force reflow
     cell.classList.add('shake');
@@ -688,11 +686,16 @@ class AnimationController {
 
   // Animate score change
   animateScore(element, newValue) {
+    if (!element) return;
+    const prevTimer = this._scoreTimers.get(element);
+    if (prevTimer) clearTimeout(prevTimer);
     element.classList.add('score-bump');
-    setTimeout(() => {
+    const t = setTimeout(() => {
       element.textContent = newValue;
       element.classList.remove('score-bump');
+      this._scoreTimers.delete(element);
     }, 150);
+    this._scoreTimers.set(element, t);
   }
 
   // Animate turn indicator
@@ -707,43 +710,69 @@ class AnimationController {
     }
   }
 
-  // Screen transition
+  // Screen transition (race-safe)
   transitionScreen(fromScreen, toScreen, callback) {
-    if (fromScreen) {
+    if (this._transitionTimerA) {
+      clearTimeout(this._transitionTimerA);
+      this._transitionTimerA = null;
+    }
+    if (this._transitionTimerB) {
+      clearTimeout(this._transitionTimerB);
+      this._transitionTimerB = null;
+    }
+
+    document.querySelectorAll('.screen.screen-exit, .screen.screen-enter').forEach(el => {
+      el.classList.remove('screen-exit', 'screen-enter');
+    });
+
+    if (fromScreen && fromScreen !== toScreen) {
       fromScreen.classList.add('screen-exit');
       fromScreen.classList.remove('active');
     }
-    setTimeout(() => {
-      if (toScreen) {
-        toScreen.classList.add('screen-enter');
-        toScreen.classList.add('active');
-        setTimeout(() => {
-          toScreen.classList.remove('screen-enter');
-          if (fromScreen) fromScreen.classList.remove('screen-exit');
-          if (callback) callback();
-        }, 500);
+
+    this._transitionTimerA = setTimeout(() => {
+      this._transitionTimerA = null;
+      if (fromScreen && fromScreen !== toScreen) {
+        fromScreen.classList.remove('screen-exit');
+        fromScreen.classList.add('hidden');
       }
-    }, fromScreen ? 200 : 0);
+      if (toScreen) {
+        toScreen.classList.remove('hidden');
+        toScreen.classList.add('screen-enter', 'active');
+        this._transitionTimerB = setTimeout(() => {
+          this._transitionTimerB = null;
+          toScreen.classList.remove('screen-enter');
+          if (callback) callback();
+        }, 320);
+      } else if (callback) {
+        callback();
+      }
+    }, fromScreen && fromScreen !== toScreen ? 180 : 0);
   }
 
   // Animate board entrance (staggered cells)
   animateBoardEntrance() {
-    const cells = document.querySelectorAll('.cell');
+    this._entranceTimers.forEach(t => clearTimeout(t));
+    this._entranceTimers = [];
+    const cells = document.querySelectorAll('#game-board .cell');
     cells.forEach((cell, i) => {
       cell.style.opacity = '0';
-      cell.style.transform = 'scale(0.5) translateY(20px)';
-      setTimeout(() => {
-        cell.style.transition = 'all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)';
+      cell.style.transform = 'scale(0.6) translateY(14px)';
+      const t = setTimeout(() => {
+        cell.style.transition = 'transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.28s ease';
         cell.style.opacity = '1';
         cell.style.transform = 'scale(1) translateY(0)';
-      }, 50 + i * 60);
+      }, 30 + i * 35);
+      this._entranceTimers.push(t);
     });
-    // Clean up transitions after animation
-    setTimeout(() => {
+    const cleanupTimer = setTimeout(() => {
       cells.forEach(cell => {
         cell.style.transition = '';
+        cell.style.opacity = '';
+        cell.style.transform = '';
       });
-    }, 50 + cells.length * 60 + 600);
+    }, 30 + cells.length * 35 + 420);
+    this._entranceTimers.push(cleanupTimer);
   }
 
   // Animate coin earn
@@ -778,22 +807,19 @@ class SettingsManager {
   }
 
   createSettingsUI() {
-    // Check if settings screen already exists in your HTML
-    let settingsScreen = document.getElementById('screen-settings');
-    if (!settingsScreen) return; // If no settings screen, skip
-
+    const settingsScreen = document.getElementById('screen-settings');
+    if (!settingsScreen) return;
     if (settingsScreen.querySelector('.sound-settings')) return;
 
-    // Create sound settings section
     const soundSection = document.createElement('div');
     soundSection.className = 'settings-section sound-settings';
     soundSection.innerHTML = `
-      <h3>🔊 Sound & Music</h3>
+      <h3 data-i18n-sound="soundTitle">🔊 Sound &amp; Music</h3>
 
       <div class="setting-row">
-        <label class="setting-label">
+        <label class="setting-label" for="music-toggle">
           <span class="setting-icon">🎵</span>
-          <span class="setting-text">Background Music</span>
+          <span class="setting-text" data-i18n-sound="bgMusic">Background Music</span>
         </label>
         <label class="toggle-switch">
           <input type="checkbox" id="music-toggle" checked>
@@ -802,9 +828,9 @@ class SettingsManager {
       </div>
 
       <div class="setting-row">
-        <label class="setting-label">
+        <label class="setting-label" for="sfx-toggle">
           <span class="setting-icon">🔔</span>
-          <span class="setting-text">Sound Effects</span>
+          <span class="setting-text" data-i18n-sound="sfx">Sound Effects</span>
         </label>
         <label class="toggle-switch">
           <input type="checkbox" id="sfx-toggle" checked>
@@ -813,9 +839,9 @@ class SettingsManager {
       </div>
 
       <div class="setting-row slider-row">
-        <label class="setting-label">
+        <label class="setting-label" for="master-volume">
           <span class="setting-icon">🔊</span>
-          <span class="setting-text">Master Volume</span>
+          <span class="setting-text" data-i18n-sound="masterVol">Master Volume</span>
         </label>
         <div class="slider-container">
           <input type="range" id="master-volume" min="0" max="100" value="50" class="volume-slider">
@@ -824,9 +850,9 @@ class SettingsManager {
       </div>
 
       <div class="setting-row slider-row">
-        <label class="setting-label">
+        <label class="setting-label" for="music-volume">
           <span class="setting-icon">🎼</span>
-          <span class="setting-text">Music Volume</span>
+          <span class="setting-text" data-i18n-sound="musicVol">Music Volume</span>
         </label>
         <div class="slider-container">
           <input type="range" id="music-volume" min="0" max="100" value="30" class="volume-slider">
@@ -835,15 +861,14 @@ class SettingsManager {
       </div>
     `;
 
-    // Insert at the top of settings screen content
-    const firstChild = settingsScreen.querySelector(':scope > .settings-content, :scope > .screen-content, :scope > div');
-    if (firstChild && firstChild !== soundSection) {
-      firstChild.insertBefore(soundSection, firstChild.firstChild);
+    // Insert cleanly inside #screen-settings right after .settings-coins-badge (never inside it)
+    const coinsBadge = settingsScreen.querySelector(':scope > .settings-coins-badge');
+    if (coinsBadge && coinsBadge.parentElement === settingsScreen) {
+      coinsBadge.insertAdjacentElement('afterend', soundSection);
     } else {
-      settingsScreen.insertBefore(soundSection, settingsScreen.firstChild);
+      settingsScreen.appendChild(soundSection);
     }
 
-    // Bind events
     this.bindEvents();
   }
 
@@ -856,8 +881,12 @@ class SettingsManager {
     if (musicToggle) {
       musicToggle.addEventListener('change', (e) => {
         this.sfx.setMusicEnabled(e.target.checked);
-        if (e.target.checked) this.music.start();
-        else this.music.stop();
+        if (e.target.checked) {
+          this.sfx.ensureRunning();
+          this.music.start();
+        } else {
+          this.music.stop();
+        }
         this.saveSettings();
       });
     }
@@ -871,18 +900,20 @@ class SettingsManager {
 
     if (masterVol) {
       masterVol.addEventListener('input', (e) => {
-        const val = e.target.value / 100;
+        const val = Number(e.target.value) / 100;
         this.sfx.setVolume(val);
-        document.getElementById('master-volume-value').textContent = `${e.target.value}%`;
+        const label = document.getElementById('master-volume-value');
+        if (label) label.textContent = `${e.target.value}%`;
         this.saveSettings();
       });
     }
 
     if (musicVol) {
       musicVol.addEventListener('input', (e) => {
-        const val = e.target.value / 100;
+        const val = Number(e.target.value) / 100;
         this.sfx.setMusicVolume(val);
-        document.getElementById('music-volume-value').textContent = `${e.target.value}%`;
+        const label = document.getElementById('music-volume-value');
+        if (label) label.textContent = `${e.target.value}%`;
         this.saveSettings();
       });
     }
@@ -892,39 +923,45 @@ class SettingsManager {
     const settings = {
       musicEnabled: document.getElementById('music-toggle')?.checked ?? true,
       sfxEnabled: document.getElementById('sfx-toggle')?.checked ?? true,
-      masterVolume: parseInt(document.getElementById('master-volume')?.value ?? 50),
-      musicVolume: parseInt(document.getElementById('music-volume')?.value ?? 30)
+      masterVolume: parseInt(document.getElementById('master-volume')?.value ?? 50, 10),
+      musicVolume: parseInt(document.getElementById('music-volume')?.value ?? 30, 10)
     };
-    localStorage.setItem('ttt_sound_settings', JSON.stringify(settings));
+    try {
+      localStorage.setItem('ttt_sound_settings', JSON.stringify(settings));
+    } catch (e) {}
   }
 
   loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem('ttt_sound_settings'));
-      if (!saved) return;
+      if (!saved || typeof saved !== 'object') return;
 
       const musicToggle = document.getElementById('music-toggle');
       const sfxToggle = document.getElementById('sfx-toggle');
       const masterVol = document.getElementById('master-volume');
       const musicVol = document.getElementById('music-volume');
 
-      if (musicToggle) {
+      if (musicToggle && typeof saved.musicEnabled === 'boolean') {
         musicToggle.checked = saved.musicEnabled;
         this.sfx.setMusicEnabled(saved.musicEnabled);
       }
-      if (sfxToggle) {
+      if (sfxToggle && typeof saved.sfxEnabled === 'boolean') {
         sfxToggle.checked = saved.sfxEnabled;
         this.sfx.setSfxEnabled(saved.sfxEnabled);
       }
-      if (masterVol) {
-        masterVol.value = saved.masterVolume;
-        document.getElementById('master-volume-value').textContent = `${saved.masterVolume}%`;
-        this.sfx.setVolume(saved.masterVolume / 100);
+      if (masterVol && Number.isFinite(Number(saved.masterVolume))) {
+        const v = Math.max(0, Math.min(100, Number(saved.masterVolume)));
+        masterVol.value = v;
+        const label = document.getElementById('master-volume-value');
+        if (label) label.textContent = `${v}%`;
+        this.sfx.setVolume(v / 100);
       }
-      if (musicVol) {
-        musicVol.value = saved.musicVolume;
-        document.getElementById('music-volume-value').textContent = `${saved.musicVolume}%`;
-        this.sfx.setMusicVolume(saved.musicVolume / 100);
+      if (musicVol && Number.isFinite(Number(saved.musicVolume))) {
+        const v = Math.max(0, Math.min(100, Number(saved.musicVolume)));
+        musicVol.value = v;
+        const label = document.getElementById('music-volume-value');
+        if (label) label.textContent = `${v}%`;
+        this.sfx.setMusicVolume(v / 100);
       }
     } catch (e) {}
   }
@@ -943,16 +980,16 @@ let settingsMgr = null;
 function initAnimations() {
   bgMusic = new BackgroundMusic(sfx);
   settingsMgr = new SettingsManager(sfx, bgMusic);
+  settingsMgr.init();
+
   if (window.TTTAnimations) {
     window.TTTAnimations.bgMusic = bgMusic;
     window.TTTAnimations.settingsMgr = settingsMgr;
   }
 
-  // Initialize sound on first user interaction (browser policy)
+  // Initialize Web Audio only on first user interaction (browser autoplay policy)
   const initSound = () => {
     sfx.init();
-    settingsMgr.init();
-    // Start background music if enabled
     if (sfx.musicEnabled) {
       bgMusic.start();
     }
@@ -962,7 +999,6 @@ function initAnimations() {
 
   document.addEventListener('click', initSound, { once: true });
   document.addEventListener('touchstart', initSound, { once: true });
-
 }
 
 // Auto-init when DOM is ready

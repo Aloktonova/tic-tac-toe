@@ -168,18 +168,26 @@
 /* ── Win Line SVG Animation ── */
 .win-line {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   z-index: 10;
 }
 
-.win-line svg line {
+.win-line line {
   stroke: var(--anim-success);
-  stroke-width: 4;
+  stroke-width: 8;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.6));
-  stroke-dasharray: 1000;
-  stroke-dashoffset: 1000;
-  animation: drawLine 0.6s ease-out forwards;
+  filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.7));
+  stroke-dasharray: 450;
+  stroke-dashoffset: 450;
+  animation: drawLine 0.45s var(--anim-smooth) forwards;
+}
+
+.win-line.lose-line line {
+  stroke: var(--anim-danger);
+  filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.6));
 }
 
 @keyframes drawLine {
@@ -201,6 +209,7 @@
   transform: scale(1.03);
 }
 
+.player-card.turn-active .player-mark,
 .player-card.turn-active .player-symbol {
   animation: symbolGlow 1.5s ease-in-out infinite;
 }
@@ -233,20 +242,19 @@
 /* PART 3: BUTTON & UI SPRING PHYSICS                                           */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-button, .btn, .menu-btn, .action-btn {
-  transition: transform 0.4s var(--anim-spring),
+.btn, .menu-btn, .action-btn, .store-buy-btn, .wp-action-btn, .btn-invite-friends {
+  transition: transform 0.35s var(--anim-spring),
               box-shadow 0.3s ease,
               background 0.2s ease,
               border-color 0.2s ease;
-  will-change: transform;
 }
 
-button:hover, .btn:hover, .menu-btn:hover, .action-btn:hover {
-  transform: translateY(-2px) scale(1.02);
+.btn:hover, .menu-btn:hover, .action-btn:hover, .store-buy-btn:hover, .wp-action-btn:hover, .btn-invite-friends:hover {
+  transform: translateY(-2px) scale(1.015);
   box-shadow: 0 6px 20px rgba(99, 102, 241, 0.2);
 }
 
-button:active, .btn:active, .menu-btn:active, .action-btn:active {
+.btn:active, .menu-btn:active, .action-btn:active, .store-buy-btn:active, .wp-action-btn:active, .btn-invite-friends:active {
   transform: translateY(0) scale(0.97);
   transition: transform 0.1s ease;
 }
@@ -258,30 +266,32 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
 .screen {
   display: none;
   opacity: 0;
-  transform: translateY(20px) scale(0.98);
-  transition: all 0.5s var(--anim-smooth);
+  transition: opacity 0.3s var(--anim-smooth);
 }
 
 .screen.active {
   display: flex;
   flex-direction: column;
   opacity: 1;
-  transform: translateY(0) scale(1);
+  transform: none;
+}
+
+.screen.screen-exit {
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  animation: screenExit 0.22s ease-in forwards;
 }
 
 /* Screen entrance/exit states */
 .screen-enter {
-  animation: screenEnter 0.5s var(--anim-smooth) forwards;
-}
-
-.screen-exit {
-  animation: screenExit 0.3s ease-in forwards;
+  animation: screenEnter 0.32s var(--anim-smooth) forwards;
 }
 
 @keyframes screenEnter {
   from {
     opacity: 0;
-    transform: translateY(20px) scale(0.98);
+    transform: translateY(12px) scale(0.99);
   }
   to {
     opacity: 1;
@@ -296,7 +306,7 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
   }
   to {
     opacity: 0;
-    transform: translateY(-10px) scale(0.98);
+    transform: translateY(-8px) scale(0.99);
   }
 }
 
@@ -315,15 +325,15 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
 .screen.active .menu-btn:nth-child(4) { animation-delay: 0.2s; }
 .screen.active .menu-btn:nth-child(5) { animation-delay: 0.25s; }
 
-.screen.active .cell:nth-child(1) { animation-delay: 0.05s; }
-.screen.active .cell:nth-child(2) { animation-delay: 0.1s; }
-.screen.active .cell:nth-child(3) { animation-delay: 0.15s; }
-.screen.active .cell:nth-child(4) { animation-delay: 0.2s; }
-.screen.active .cell:nth-child(5) { animation-delay: 0.25s; }
-.screen.active .cell:nth-child(6) { animation-delay: 0.3s; }
-.screen.active .cell:nth-child(7) { animation-delay: 0.35s; }
-.screen.active .cell:nth-child(8) { animation-delay: 0.4s; }
-.screen.active .cell:nth-child(9) { animation-delay: 0.45s; }
+.screen.active .cell:nth-child(1) { animation-delay: 0.03s; }
+.screen.active .cell:nth-child(2) { animation-delay: 0.06s; }
+.screen.active .cell:nth-child(3) { animation-delay: 0.09s; }
+.screen.active .cell:nth-child(4) { animation-delay: 0.12s; }
+.screen.active .cell:nth-child(5) { animation-delay: 0.15s; }
+.screen.active .cell:nth-child(6) { animation-delay: 0.18s; }
+.screen.active .cell:nth-child(7) { animation-delay: 0.21s; }
+.screen.active .cell:nth-child(8) { animation-delay: 0.24s; }
+.screen.active .cell:nth-child(9) { animation-delay: 0.27s; }
 
 @keyframes staggerIn {
   to {
@@ -370,13 +380,13 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
   background: rgba(15, 15, 30, 0.6);
   border: 1px solid rgba(99, 102, 241, 0.2);
   border-radius: 16px;
-  padding: 20px;
-  margin-bottom: 20px;
+  padding: 16px 14px;
+  margin-bottom: 12px;
 }
 
 .settings-section.sound-settings h3 {
-  margin: 0 0 16px 0;
-  font-size: 1.1rem;
+  margin: 0 0 12px 0;
+  font-size: 1.05rem;
   color: #e2e8f0;
   display: flex;
   align-items: center;
@@ -387,7 +397,7 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 0;
+  padding: 10px 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
@@ -398,7 +408,7 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
 .setting-row.slider-row {
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
 }
 
 .setting-label {
@@ -528,7 +538,7 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
 @keyframes boardGlowIn {
   from {
     opacity: 0;
-    transform: scale(0.9);
+    transform: scale(0.92);
     box-shadow: 0 0 0 rgba(99, 102, 241, 0);
   }
   to {
@@ -538,19 +548,20 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
   }
 }
 
-#board {
-  animation: boardGlowIn 0.6s var(--anim-smooth) forwards;
+#game-board {
+  position: relative;
+  animation: boardGlowIn 0.55s var(--anim-smooth) forwards;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
 /* PART 8: DIFFICULTY SELECTOR ANIMATION                                        */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-.difficulty-selector {
-  transition: all 0.3s var(--anim-smooth);
+.difficulty-btn {
+  transition: all 0.25s var(--anim-smooth);
 }
 
-.difficulty-selector:hover {
+.difficulty-btn:hover {
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(99, 102, 241, 0.15);
 }
@@ -559,15 +570,15 @@ button:active, .btn:active, .menu-btn:active, .action-btn:active {
 /* PART 9: BOTTOM NAV BAR ACTIVE INDICATOR                                     */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-.nav-item {
+.nav-btn {
   position: relative;
-  transition: all 0.3s ease;
+  transition: color 0.2s ease;
 }
 
-.nav-item.active::after {
+.nav-btn.active::after {
   content: '';
   position: absolute;
-  bottom: -4px;
+  bottom: 4px;
   left: 50%;
   transform: translateX(-50%);
   width: 20px;

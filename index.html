@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Tic Tac Toe</title>
+  <link rel="icon" href="assets/tic-tac-toe-board.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="animations.css">
 </head>
@@ -15,7 +16,7 @@
     <!-- ===== SCREEN 1: HOME ===== -->
     <div id="screen-home" class="screen active">
       <div class="home-header">
-        <div id="user-avatar-btn" class="avatar-btn" role="button" tabindex="0" aria-label="Open settings">
+        <div id="user-avatar-btn" class="avatar-btn" role="button" tabindex="0" aria-label="Open profile">
           <div id="home-avatar" class="avatar-circle">P</div>
           <span id="home-username">Player</span>
         </div>
@@ -143,7 +144,7 @@
       </nav>
     </div>
 
-    <!-- ===== SCREEN 2: GAME ===== -->
+    <!-- ===== SCREEN 3: GAME ===== -->
     <div id="screen-game" class="screen hidden">
       <div class="game-header">
         <button id="btn-back" class="back-btn" aria-label="Back to home">‹</button>
@@ -158,6 +159,7 @@
             <div class="difficulty-option" data-value="easy" role="option">Easy</div>
             <div class="difficulty-option selected" data-value="medium" role="option">Medium</div>
             <div class="difficulty-option" data-value="hard" role="option">Hard</div>
+            <div class="difficulty-option" data-value="adaptive" role="option">Adaptive</div>
           </div>
         </div>
         <!-- Share button (online/friends mode only) -->
@@ -189,6 +191,9 @@
           <div class="cell" data-index="6" data-player="" role="gridcell" aria-label="Cell 7" tabindex="0"><span class="cell-mark" aria-hidden="true"></span></div>
           <div class="cell" data-index="7" data-player="" role="gridcell" aria-label="Cell 8" tabindex="0"><span class="cell-mark" aria-hidden="true"></span></div>
           <div class="cell" data-index="8" data-player="" role="gridcell" aria-label="Cell 9" tabindex="0"><span class="cell-mark" aria-hidden="true"></span></div>
+          <svg id="win-line-overlay" class="win-line hidden" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true">
+            <line id="win-line-svg" x1="0" y1="0" x2="0" y2="0" />
+          </svg>
         </div>
       </div>
 
@@ -281,7 +286,7 @@
         <div class="profile-section">
           <div class="store-header">
             <div class="profile-section-title" style="margin-bottom:0;">Store</div>
-            <div id="storeCoinsBalance" class="store-balance">0</div>
+            <div id="storeCoinsBalance" class="store-balance" aria-label="Coin balance">0 coins</div>
           </div>
           <div class="store-tabs">
             <button id="storeTabCoins" class="store-tab active" onclick="switchStoreTab('coins')">Coins</button>
@@ -336,11 +341,12 @@
           </div>
           <div id="profile-name" class="profile-name">Player</div>
           <div id="profile-level-badge" class="profile-level-badge">Level 0</div>
+          <div id="xpBoostIndicator" class="xp-boost-pill hidden" aria-live="polite"></div>
           <div class="profile-xp-section">
             <div class="profile-xp-label">
               <span id="profile-xp-text">0 / 100 XP</span>
             </div>
-            <div class="xp-bar-bg" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+            <div class="xp-bar-bg" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
               <div id="profile-xp-bar" class="xp-bar-fill" style="width:0%"></div>
             </div>
           </div>
@@ -373,6 +379,14 @@
               <div id="profile-streak" class="stat-value">0</div>
               <div class="stat-label">Best Streak</div>
             </div>
+          </div>
+        </div>
+
+        <!-- Match History -->
+        <div class="profile-section">
+          <div class="profile-section-title">Recent Matches</div>
+          <div id="matchHistoryList" class="match-history-list" aria-label="Recent match history">
+            <div class="match-history-empty">No matches played yet. Play a game to start your history!</div>
           </div>
         </div>
 
@@ -589,9 +603,9 @@
 
       <div class="help-section">
         <h4>Top 3 Rewards</h4>
-        <div class="help-row"><span>🥇 1st Place</span><strong>500 pts</strong></div>
-        <div class="help-row"><span>🥈 2nd Place</span><strong>250 pts</strong></div>
-        <div class="help-row"><span>🥉 3rd Place</span><strong>100 pts</strong></div>
+        <div class="help-row"><span>🥇 1st Place</span><strong>500 coins</strong></div>
+        <div class="help-row"><span>🥈 2nd Place</span><strong>250 coins</strong></div>
+        <div class="help-row"><span>🥉 3rd Place</span><strong>100 coins</strong></div>
       </div>
 
       <p class="help-tip">Join now and start climbing the leaderboard!</p>

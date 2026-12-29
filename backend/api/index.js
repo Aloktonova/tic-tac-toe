@@ -3,20 +3,48 @@ const crypto = require('crypto');
 const admin = require('firebase-admin');
 const rateLimit = require('express-rate-limit');
 
+let firebaseAdminReady = false;
 if (!admin.apps.length) {
-  const serviceAccount = JSON.parse(
-    process.env.FIREBASE_SERVICE_ACCOUNT_JSON
-  );
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-    databaseURL: 'https://tic-tac-toe-a19ae-default-rtdb.firebaseio.com'
-  });
+  try {
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      const serviceAccount = JSON.parse(
+        process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+      );
+      admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount),
+        databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://tic-tac-toe-a19ae-default-rtdb.firebaseio.com'
+      });
+      firebaseAdminReady = true;
+    } else {
+      console.warn('[FirebaseAdmin] FIREBASE_SERVICE_ACCOUNT_JSON is not set');
+    }
+  } catch (e) {
+    console.error('[FirebaseAdmin] Failed to initialize:', e?.message || e);
+  }
+} else {
+  firebaseAdminReady = true;
 }
 
-function validateTelegramInitData(initData, botToken) {
+const INIT_DATA_MAX_AGE_SECONDS = 24 * 60 * 60; // 24 hours
+
+function parseAndValidateTelegramInitData(initData, botToken) {
   try {
+    if (!initData || typeof initData !== 'string' || !botToken) {
+      return null;
+    }
     const params = new URLSearchParams(initData);
     const hash = params.get('hash');
+    if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) {
+      return null;
+    }
+    const authDate = Number(params.get('auth_date'));
+    if (!Number.isFinite(authDate) || authDate <= 0) {
+      return null;
+    }
+    const ageSeconds = Math.floor(Date.now() / 1000) - authDate;
+    if (ageSeconds > INIT_DATA_MAX_AGE_SECONDS || ageSeconds < -300) {
+      return null;
+    }
     params.delete('hash');
     const checkStr = Array.from(params.entries())
       .sort(([a], [b]) => a.localeCompare(b))
@@ -30,14 +58,62 @@ function validateTelegramInitData(initData, botToken) {
       .createHmac('sha256', secret)
       .update(checkStr)
       .digest('hex');
-    return computed === hash;
+    const a = Buffer.from(computed, 'hex');
+    const b = Buffer.from(hash, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+    const rawUser = params.get('user');
+    if (!rawUser) {
+      return null;
+    }
+    const user = JSON.parse(rawUser);
+    if (!user || user.id === undefined || user.id === null) {
+      return null;
+    }
+    return { user, authDate };
   } catch (e) {
-    return false;
+    return null;
   }
 }
 
+function validateTelegramInitData(initData, botToken) {
+  return parseAndValidateTelegramInitData(initData, botToken) !== null;
+}
+
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractTelegramInitData(req) {
+  const headerInitData = req.headers['x-telegram-init-data'];
+  if (headerInitData && typeof headerInitData === 'string') {
+    return headerInitData;
+  }
+  const authHeader = req.headers.authorization || '';
+  if (typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('tma ')) {
+    return authHeader.slice(4).trim();
+  }
+  if (req.body && typeof req.body.initData === 'string') {
+    return req.body.initData;
+  }
+  return '';
+}
+
+function escapeTelegramHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '256kb' }));
 
 const firebaseTokenRateLimit = rateLimit({
   windowMs: 60 * 1000,
@@ -52,7 +128,9 @@ const ALLOWED_ORIGINS = [
   'https://aloktonova.github.io',
   'http://localhost:3000',
   'http://localhost:5000',
-  'http://127.0.0.1:5000'
+  'http://localhost:8123',
+  'http://127.0.0.1:5000',
+  'http://127.0.0.1:8123'
 ];
 
 function setSafeCorsHeaders(req, res, allowedOrigins = ALLOWED_ORIGINS) {
@@ -60,10 +138,11 @@ function setSafeCorsHeaders(req, res, allowedOrigins = ALLOWED_ORIGINS) {
 
   if (allowedOrigins.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
   }
 
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id, x-telegram-init-data');
   res.setHeader('Access-Control-Max-Age', '3600');
 }
 
@@ -87,30 +166,47 @@ function logSecurely(event, data) {
   delete safeData.userSecret;
   delete safeData.apiKey;
   delete safeData.token;
+  delete safeData.initData;
 
   console.log(`[${event}]`, safeData);
 }
 
 // From lib/admin-auth.js
-const ADMIN_TELEGRAM_ID = '1529689011';
+const ADMIN_TELEGRAM_ID = String(process.env.ADMIN_TELEGRAM_ID || '1529689011');
 
 function isAdminUserLib(telegramId) {
   return String(telegramId) === ADMIN_TELEGRAM_ID;
 }
 
 function requireAdmin(req, res) {
-  const adminTelegramId = req.headers['x-telegram-id'];
-  if (!adminTelegramId || !isAdminUserLib(adminTelegramId)) {
+  const botToken = process.env.BOT_TOKEN || process.env.TELEGRAM_BOT_TOKEN;
+  const initData = extractTelegramInitData(req);
+  if (!initData || !botToken) {
+    res.status(401).json({ error: 'Verified Telegram initData required for admin access' });
+    return null;
+  }
+  const parsed = parseAndValidateTelegramInitData(initData, botToken);
+  if (!parsed || !parsed.user?.id) {
+    res.status(401).json({ error: 'Invalid or expired Telegram initData' });
+    return null;
+  }
+  const verifiedId = String(parsed.user.id);
+  if (!isAdminUserLib(verifiedId)) {
     res.status(403).json({ error: 'Admin access required' });
     return null;
   }
-  return String(adminTelegramId);
+  return verifiedId;
 }
 
-function setAdminCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function setAdminCors(res, req = null) {
+  if (req) {
+    setSafeCorsHeaders(req, res);
+    return;
+  }
+  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGINS[0]);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id, x-telegram-init-data');
 }
 
 // From lib/notification-log.js
@@ -422,11 +518,6 @@ function createNvidiaAIClient() {
 }
 
 // Route helpers from api files
-function isAdminUserLegacy(telegramId) {
-  const adminTelegramId = '1529689011';
-  return String(telegramId) === adminTelegramId;
-}
-
 function isValidDateKey(dateKey) {
   return /^\d{4}-\d{2}-\d{2}$/.test(dateKey);
 }
@@ -497,9 +588,7 @@ async function logNotificationAdminSend(firebaseDbUrl, uid, telegramId, message,
 }
 
 app.all('/api/admin-send-test', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -509,19 +598,19 @@ app.all('/api/admin-send-test', async (req, res) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const adminTelegramId = req.headers['x-telegram-id'];
-  if (!adminTelegramId || !isAdminUserLegacy(adminTelegramId)) {
-    return res.status(403).json({ error: 'Admin access required' });
+  const adminTelegramId = requireAdmin(req, res);
+  if (!adminTelegramId) {
+    return;
   }
 
-  const botToken = process.env.BOT_TOKEN;
-  const firebaseDbUrl = process.env.FIREBASE_DATABASE_URL;
+  const botToken = getBotToken();
+  const firebaseDbUrl = firebaseBase(process.env.FIREBASE_DATABASE_URL);
 
   if (!botToken || !firebaseDbUrl) {
     return res.status(500).json({ error: 'Missing BOT_TOKEN or FIREBASE_DATABASE_URL' });
   }
 
-  const { userId, message, templateName } = req.body;
+  const { userId, message, templateName } = req.body || {};
 
   if (!userId || !message) {
     return res.status(400).json({ error: 'Missing required fields: userId, message' });
@@ -663,9 +752,7 @@ async function getRecentLogsAdminStats(firebaseDbUrl, daysBack = 7, limit = 50) 
 }
 
 app.all('/api/admin-stats', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -675,12 +762,12 @@ app.all('/api/admin-stats', async (req, res) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const adminTelegramId = req.headers['x-telegram-id'];
-  if (!adminTelegramId || !isAdminUserLegacy(adminTelegramId)) {
-    return res.status(403).json({ error: 'Admin access required' });
+  const adminTelegramId = requireAdmin(req, res);
+  if (!adminTelegramId) {
+    return;
   }
 
-  const firebaseDbUrl = process.env.FIREBASE_DATABASE_URL;
+  const firebaseDbUrl = firebaseBase(process.env.FIREBASE_DATABASE_URL);
   if (!firebaseDbUrl) {
     return res.status(500).json({ error: 'Missing FIREBASE_DATABASE_URL' });
   }
@@ -735,9 +822,7 @@ app.all('/api/admin-stats', async (req, res) => {
 
 // /api/ai-generate
 app.all('/api/ai-generate', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -750,11 +835,16 @@ app.all('/api/ai-generate', async (req, res) => {
   }
 
   try {
-    const { message, context } = req.body;
+    const { message, context } = req.body || {};
 
-    if (!message || typeof message !== 'string') {
+    if (!message || typeof message !== 'string' || message.length > 2000) {
       return res.status(400).json({
         error: "Missing or invalid 'message' parameter"
+      });
+    }
+    if (context !== undefined && (typeof context !== 'string' || context.length > 1000)) {
+      return res.status(400).json({
+        error: "Invalid 'context' parameter"
       });
     }
 
@@ -788,9 +878,9 @@ app.all('/api/ai-generate', async (req, res) => {
     });
 
   } catch (error) {
-    console.error('AI API error:', error);
+    console.error('AI API error:', error?.message || error);
     return res.status(500).json({
-      error: error.message || 'Internal server error'
+      error: 'Internal server error'
     });
   }
 });
@@ -801,7 +891,7 @@ const COIN_UPDATE_RETRIES = 3;
 const CHANNEL_USERNAME = '@tictactoeclub';
 
 async function addCoinsAtomic(baseUrl, userId, amount) {
-  const coinsUrl = `${baseUrl}/users/${userId}/coins.json`;
+  const coinsUrl = `${firebaseBase(baseUrl)}/users/${encodeURIComponent(userId)}/coins.json`;
 
   for (let i = 0; i < COIN_UPDATE_RETRIES; i++) {
     const coinsRes = await fetch(coinsUrl, {
@@ -809,18 +899,24 @@ async function addCoinsAtomic(baseUrl, userId, amount) {
         'X-Firebase-ETag': 'true'
       }
     });
+    if (!coinsRes.ok) {
+      throw new Error('Failed to read coins');
+    }
     const currentCoinsRaw = await coinsRes.json();
     const currentCoins =
       Number.isFinite(Number(currentCoinsRaw))
         ? Number(currentCoinsRaw)
         : 0;
     const etag = coinsRes.headers.get('etag');
+    if (!etag) {
+      throw new Error('Missing Firebase ETag for atomic coin update');
+    }
 
     const writeRes = await fetch(coinsUrl, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        'If-Match': etag || '*'
+        'If-Match': etag
       },
       body: JSON.stringify(currentCoins + amount)
     });
@@ -838,9 +934,7 @@ async function addCoinsAtomic(baseUrl, userId, amount) {
 }
 
 app.all('/api/check-channel', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -852,8 +946,8 @@ app.all('/api/check-channel', async (req, res) => {
     });
   }
 
-  const BOT_TOKEN = process.env.BOT_TOKEN;
-  const FIREBASE_DATABASE_URL = process.env.FIREBASE_DATABASE_URL;
+  const BOT_TOKEN = getBotToken();
+  const FIREBASE_DATABASE_URL = firebaseBase(process.env.FIREBASE_DATABASE_URL);
   if (!BOT_TOKEN) {
     return res.status(500).json({
       error: 'Bot token not configured'
@@ -861,16 +955,16 @@ app.all('/api/check-channel', async (req, res) => {
   }
 
   try {
-    const { userId, telegramId } = req.body;
+    const { userId, telegramId } = req.body || {};
 
-    if (!userId || !telegramId) {
+    if (!validateUserId(userId) || !telegramId || !/^\d{1,20}$/.test(String(telegramId))) {
       return res.status(400).json({
-        error: 'Missing userId or telegramId'
+        error: 'Missing or invalid userId or telegramId'
       });
     }
 
     const response = await fetch(
-      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${CHANNEL_USERNAME}&user_id=${telegramId}`
+      `https://api.telegram.org/bot${BOT_TOKEN}/getChatMember?chat_id=${encodeURIComponent(CHANNEL_USERNAME)}&user_id=${encodeURIComponent(String(telegramId))}`
     );
     const data = await response.json();
 
@@ -1023,7 +1117,7 @@ app.all('/api/create-invoice', async (req, res) => {
     });
   }
 
-  const BOT_TOKEN = process.env.BOT_TOKEN;
+  const BOT_TOKEN = getBotToken();
   if (!BOT_TOKEN) {
     logSecurely('create-invoice-error', { reason: 'Bot token not configured' });
     return res.status(500).json({
@@ -1032,7 +1126,7 @@ app.all('/api/create-invoice', async (req, res) => {
   }
 
   try {
-    const { wallpaperId, userId } = req.body;
+    const { wallpaperId, userId } = req.body || {};
 
     if (!validateProductId(wallpaperId, PRODUCTS)) {
       return res.status(400).json({
@@ -1048,8 +1142,7 @@ app.all('/api/create-invoice', async (req, res) => {
 
     const product = PRODUCTS[wallpaperId];
 
-    const clientIp = req.headers['x-forwarded-for']
-      || req.socket?.remoteAddress || 'unknown';
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
     const now = Date.now();
     const userKey = userId + '_' + clientIp;
     const userLog = requestLog.get(userKey) || [];
@@ -1066,8 +1159,13 @@ app.all('/api/create-invoice', async (req, res) => {
 
     recentRequests.push(now);
     requestLog.set(userKey, recentRequests);
-    const wallpaperName = product.name;
+    const productName = product.name;
     const price = product.price;
+    const isWallpaper = !['xp_boost_week', 'badge_champion', 'animated_marks'].includes(wallpaperId);
+    const invoiceTitle = isWallpaper ? `${productName} Wallpaper` : productName;
+    const invoiceDesc = isWallpaper
+      ? `Unlock ${productName} wallpaper permanently in Tic Tac Toe`
+      : `Unlock ${productName} in Tic Tac Toe`;
 
     if (!Number.isInteger(price) || price <= 0 || price > 10000) {
       logSecurely('create-invoice-error', { reason: 'Invalid price', productId: wallpaperId });
@@ -1084,14 +1182,13 @@ app.all('/api/create-invoice', async (req, res) => {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          title: wallpaperName + ' Wallpaper',
-          description: 'Unlock ' + wallpaperName
-            + ' wallpaper permanently in Tic Tac Toe',
-          payload: wallpaperId + '_' + userId,
+          title: invoiceTitle,
+          description: invoiceDesc,
+          payload: `${wallpaperId}:${userId}`,
           provider_token: '',
           currency: 'XTR',
           prices: [{
-            label: wallpaperName + ' Wallpaper',
+            label: invoiceTitle,
             amount: price
           }]
         })
@@ -1104,7 +1201,7 @@ app.all('/api/create-invoice', async (req, res) => {
     if (!data.ok) {
       logSecurely('create-invoice-error', { reason: 'Telegram API error', description: data.description });
       return res.status(500).json({
-        error: data.description || 'Telegram API error'
+        error: 'Failed to create Telegram invoice'
       });
     }
 
@@ -1124,18 +1221,17 @@ app.all('/api/create-invoice', async (req, res) => {
 const DAILY_CHALLENGE_MESSAGE = '🎮 Daily Challenge is ready! Play now and earn rewards.';
 
 app.all('/api/daily-broadcast', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  setSafeCorsHeaders(req, res);
 
   if (req.method !== 'GET' && req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const isVercelCron = req.headers['x-vercel-cron'] === '1';
-  const providedAuth = req.headers.authorization || '';
-  const expectedSecret = process.env.DAILY_BROADCAST_SECRET;
-  const validSecret = expectedSecret && providedAuth === ('Bearer ' + expectedSecret);
+  const providedAuth = String(req.headers.authorization || '');
+  const expectedSecret = process.env.CRON_SECRET || process.env.DAILY_BROADCAST_SECRET || '';
+  const validSecret = Boolean(expectedSecret && timingSafeStringEqual(providedAuth, 'Bearer ' + expectedSecret));
 
-  if (!isVercelCron && !validSecret) {
+  if (!validSecret) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
@@ -1207,7 +1303,7 @@ app.all('/api/health', (req, res) => {
 
 // /api/notification-admin
 app.all('/api/notification-admin', async (req, res) => {
-  setAdminCors(res);
+  setAdminCors(res, req);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1292,9 +1388,9 @@ async function getAllPlayerTelegramIds(firebaseDbUrl, mode) {
 
   while (batchCount < 100) {
     batchCount++;
-    let url = `${firebaseDbUrl}/users.json?limitToFirst=1001`;
+    let url = `${firebaseBase(firebaseDbUrl)}/users.json?orderBy="$key"&limitToFirst=1001`;
     if (lastKey) {
-      url += `&startAt="${lastKey}"&orderBy="$key"`;
+      url += `&startAt="${encodeURIComponent(lastKey)}"`;
     }
 
     const response = await fetch(url, { method: 'GET' });
@@ -1324,7 +1420,7 @@ async function getAllPlayerTelegramIds(firebaseDbUrl, mode) {
 }
 
 app.all('/api/notification-history', async (req, res) => {
-  setAdminCors(res);
+  setAdminCors(res, req);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1443,7 +1539,7 @@ function normalizeTemplate(body, existing = null) {
 }
 
 app.all('/api/notification-templates', async (req, res) => {
-  setAdminCors(res);
+  setAdminCors(res, req);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1563,9 +1659,7 @@ app.all('/api/notification-templates', async (req, res) => {
 
 // /api/notifications-log
 app.all('/api/notifications-log', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1575,7 +1669,12 @@ app.all('/api/notifications-log', async (req, res) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const firebaseDbUrl = process.env.FIREBASE_DATABASE_URL;
+  const adminTelegramId = requireAdmin(req, res);
+  if (!adminTelegramId) {
+    return;
+  }
+
+  const firebaseDbUrl = firebaseBase(process.env.FIREBASE_DATABASE_URL);
   if (!firebaseDbUrl) {
     return res.status(500).json({ error: 'Missing FIREBASE_DATABASE_URL' });
   }
@@ -1589,26 +1688,27 @@ app.all('/api/notifications-log', async (req, res) => {
     sentAt,
     success,
     errorMessage
-  } = req.body;
+  } = req.body || {};
 
-  if (!uid || !telegramId || !templateUsed) {
-    return res.status(400).json({ error: 'Missing required fields: uid, telegramId, templateUsed' });
+  if (!validateUserId(uid) || !telegramId || !templateUsed || typeof templateUsed !== 'string') {
+    return res.status(400).json({ error: 'Missing or invalid required fields: uid, telegramId, templateUsed' });
   }
 
   try {
-    const now = new Date(sentAt || Date.now());
+    const parsedTime = sentAt !== undefined ? Number(sentAt) : Date.now();
+    const now = Number.isFinite(parsedTime) && parsedTime > 0 ? new Date(parsedTime) : new Date();
     const dateKey = now.toISOString().split('T')[0];
-    const logPath = `notifications/logs/${dateKey}/${uid}`;
+    const logPath = `notifications/logs/${dateKey}/${encodeURIComponent(uid)}`;
 
     const logEntry = {
       uid,
-      telegramId,
-      message: message || '',
-      templateUsed,
-      timezone: timezone || 'UTC',
-      sentAt: sentAt || Date.now(),
+      telegramId: String(telegramId).slice(0, 32),
+      message: escapeTelegramHtml(String(message || '').slice(0, 2000)),
+      templateUsed: String(templateUsed).slice(0, 100),
+      timezone: String(timezone || 'UTC').slice(0, 64),
+      sentAt: now.getTime(),
       success: success === true,
-      errorMessage: errorMessage || ''
+      errorMessage: String(errorMessage || '').slice(0, 500)
     };
 
     const response = await fetch(
@@ -1621,11 +1721,11 @@ app.all('/api/notifications-log', async (req, res) => {
     );
 
     if (!response.ok) {
-      console.error('[NotificationsLog] Failed to write log entry:', response.status, response.statusText);
+      console.error('[NotificationsLog] Failed to write log entry:', response.status);
       return res.status(500).json({ error: 'Failed to write notification log' });
     }
 
-    console.log('[NotificationsLog] Logged notification for', uid, '- success:', success);
+    logSecurely('notifications-log-written', { success: logEntry.success });
 
     return res.status(200).json({
       ok: true,
@@ -1634,7 +1734,7 @@ app.all('/api/notifications-log', async (req, res) => {
     });
   } catch (e) {
     console.error('[NotificationsLog] Error:', e?.message || e);
-    return res.status(500).json({ error: 'Internal server error', details: e?.message });
+    return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -1712,9 +1812,7 @@ async function logNotificationRetry(firebaseDbUrl, uid, telegramId, message, suc
 }
 
 app.all('/api/retry-failed', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-telegram-id');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1724,22 +1822,23 @@ app.all('/api/retry-failed', async (req, res) => {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const adminTelegramId = req.headers['x-telegram-id'];
-  if (!adminTelegramId || !isAdminUserLegacy(adminTelegramId)) {
-    return res.status(403).json({ error: 'Admin access required' });
+  const adminTelegramId = requireAdmin(req, res);
+  if (!adminTelegramId) {
+    return;
   }
 
-  const botToken = process.env.BOT_TOKEN;
-  const firebaseDbUrl = process.env.FIREBASE_DATABASE_URL;
+  const botToken = getBotToken();
+  const firebaseDbUrl = firebaseBase(process.env.FIREBASE_DATABASE_URL);
 
   if (!botToken || !firebaseDbUrl) {
     return res.status(500).json({ error: 'Missing BOT_TOKEN or FIREBASE_DATABASE_URL' });
   }
 
-  const { dateKey, limit = 50, retryAttempt = 1 } = req.body;
+  const { dateKey, retryAttempt = 1 } = req.body || {};
+  const limit = Math.max(1, Math.min(parseInt(req.body?.limit, 10) || 50, 100));
 
-  if (!dateKey) {
-    return res.status(400).json({ error: 'Missing required field: dateKey (YYYY-MM-DD format)' });
+  if (!dateKey || !isValidDateKey(dateKey)) {
+    return res.status(400).json({ error: 'Missing or invalid field: dateKey (YYYY-MM-DD format)' });
   }
 
   try {
@@ -1846,9 +1945,7 @@ const AUTO_TYPE_LABELS = {
 };
 
 app.all('/api/send-notification', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-telegram-id');
+  setSafeCorsHeaders(req, res);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -1859,8 +1956,8 @@ app.all('/api/send-notification', async (req, res) => {
   }
 
   const botToken = getBotToken();
-  const firebaseDbUrl = process.env.FIREBASE_DATABASE_URL;
-  const requesterTelegramId = req.headers['x-telegram-id'];
+  const firebaseDbUrl = firebaseBase(process.env.FIREBASE_DATABASE_URL);
+  const initData = extractTelegramInitData(req);
 
   if (!botToken) {
     return res.status(500).json({ error: 'Missing BOT_TOKEN in server config' });
@@ -1868,16 +1965,18 @@ app.all('/api/send-notification', async (req, res) => {
   if (!firebaseDbUrl) {
     return res.status(500).json({ error: 'Missing FIREBASE_DATABASE_URL in server config' });
   }
-  if (!requesterTelegramId) {
-    return res.status(401).json({ error: 'Missing x-telegram-id header (open app in Telegram)' });
+  const parsedAuth = parseAndValidateTelegramInitData(initData, botToken);
+  if (!parsedAuth || !parsedAuth.user?.id) {
+    return res.status(401).json({ error: 'Valid Telegram initData required' });
   }
+  const requesterTelegramId = String(parsedAuth.user.id);
 
   const { userId, message, autoType } = req.body || {};
-  const text = String(message || '').trim();
-  const category = String(autoType || 'auto').trim();
+  const text = String(message || '').trim().slice(0, 2000);
+  const category = String(autoType || 'auto').trim().slice(0, 64);
 
-  if (!userId || !text) {
-    return res.status(400).json({ error: 'Missing userId or message' });
+  if (!validateUserId(userId) || !text) {
+    return res.status(400).json({ error: 'Missing or invalid userId or message' });
   }
 
   try {
@@ -1940,7 +2039,7 @@ app.all('/api/send-notification', async (req, res) => {
 
 // /api/send-to-all
 app.all('/api/send-to-all', async (req, res) => {
-  setAdminCors(res);
+  setAdminCors(res, req);
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -2055,51 +2154,81 @@ app.all('/api/send-to-all', async (req, res) => {
 // /api/webhook
 const SECRET_TOKEN_HEADER = 'x-telegram-bot-api-secret-token';
 
-app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
-  const { initData, telegramUserId } = req.body;
-  if (!initData || !telegramUserId) {
-    return res.status(400).json({ error: 'Missing fields' });
+const WALLPAPER_IDS = [
+  'galaxy', 'sakura', 'ocean', 'forest', 'fire',
+  'aurora', 'samurai', 'moonlight', 'meadow', 'castle', 'neon'
+];
+
+function parseInvoicePayload(payload) {
+  if (!payload || typeof payload !== 'string') return null;
+
+  // Preferred format: productId:userId
+  const colonIdx = payload.indexOf(':');
+  if (colonIdx > 0) {
+    const productId = payload.slice(0, colonIdx);
+    const userId = payload.slice(colonIdx + 1);
+    if (validateProductId(productId, PRODUCTS) && validateUserId(userId)) {
+      return { productId, userId };
+    }
+    return null;
   }
-  const valid = validateTelegramInitData(
-    initData,
-    process.env.BOT_TOKEN
-  );
-  if (!valid) {
-    return res.status(401).json({ error: 'Invalid Telegram data' });
+
+  // Legacy format: productId_userId (match longest known product ID first)
+  const productIds = Object.keys(PRODUCTS).sort((a, b) => b.length - a.length);
+  for (const id of productIds) {
+    const prefix = id + '_';
+    if (payload.startsWith(prefix)) {
+      const userId = payload.slice(prefix.length);
+      if (validateUserId(userId)) {
+        return { productId: id, userId };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+app.options('/api/firebase-token', (req, res) => {
+  setSafeCorsHeaders(req, res);
+  return res.status(200).end();
+});
+
+app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
+  setSafeCorsHeaders(req, res);
+  if (!firebaseAdminReady) {
+    return res.status(503).json({ error: 'Authentication service unavailable' });
+  }
+  const initData = extractTelegramInitData(req);
+  const { telegramUserId } = req.body || {};
+  if (!initData) {
+    return res.status(400).json({ error: 'Missing Telegram initData' });
+  }
+  const botToken = getBotToken();
+  const parsed = parseAndValidateTelegramInitData(initData, botToken);
+  if (!parsed || !parsed.user?.id) {
+    return res.status(401).json({ error: 'Invalid or expired Telegram data' });
+  }
+  const verifiedUid = String(parsed.user.id);
+  if (telegramUserId !== undefined && String(telegramUserId) !== verifiedUid) {
+    return res.status(403).json({ error: 'Telegram user ID mismatch' });
   }
   try {
-    const token = await admin.auth()
-      .createCustomToken(String(telegramUserId));
-    res.json({ token });
+    const token = await admin.auth().createCustomToken(verifiedUid);
+    return res.json({ token, uid: verifiedUid });
   } catch (e) {
-    console.error('createCustomToken:', e);
-    res.status(500).json({ error: 'Token creation failed' });
+    console.error('createCustomToken error:', e?.message || e);
+    return res.status(500).json({ error: 'Token creation failed' });
   }
 });
 
 app.all('/api/webhook', async (req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-
   const secret = req.headers[SECRET_TOKEN_HEADER];
   const expectedSecret = process.env.WEBHOOK_SECRET;
   if (
     !expectedSecret
     || !secret
     || typeof secret !== 'string'
-  ) {
-    return res.status(401).json({
-      error: 'Unauthorized'
-    });
-  }
-
-  const secretBuffer = Buffer.from(secret);
-  const expectedBuffer = Buffer.from(expectedSecret);
-  if (
-    secretBuffer.length !== expectedBuffer.length
-    || !crypto.timingSafeEqual(
-      secretBuffer,
-      expectedBuffer
-    )
+    || !timingSafeStringEqual(secret, expectedSecret)
   ) {
     return res.status(401).json({
       error: 'Unauthorized'
@@ -2110,128 +2239,167 @@ app.all('/api/webhook', async (req, res) => {
     return res.status(200).end();
   }
 
-  const BOT_TOKEN = process.env.BOT_TOKEN;
-  const FIREBASE_DATABASE_URL = process.env.FIREBASE_DATABASE_URL;
+  const BOT_TOKEN = getBotToken();
+  const FIREBASE_DATABASE_URL = firebaseBase(process.env.FIREBASE_DATABASE_URL);
 
   try {
-    const update = req.body;
-    console.log('Webhook update:',
-      JSON.stringify(update));
+    const update = req.body || {};
+    logSecurely('webhook-update', {
+      hasPreCheckout: Boolean(update.pre_checkout_query),
+      hasPayment: Boolean(update.message?.successful_payment)
+    });
 
     if (update.pre_checkout_query) {
-      console.log('pre_checkout_query received:',
-        update.pre_checkout_query.id);
+      const pcq = update.pre_checkout_query;
+      const parsed = parseInvoicePayload(pcq.invoice_payload);
+      const product = parsed ? PRODUCTS[parsed.productId] : null;
+      const fromId = pcq.from?.id !== undefined ? String(pcq.from.id) : '';
+      const isValidOrder = Boolean(
+        parsed
+        && product
+        && pcq.currency === 'XTR'
+        && Number(pcq.total_amount) === product.price
+        && (!fromId || parsed.userId === fromId)
+      );
 
-      const answer = await fetch(
+      await fetch(
         `https://api.telegram.org/bot${BOT_TOKEN}/answerPreCheckoutQuery`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            pre_checkout_query_id:
-              update.pre_checkout_query.id,
-            ok: true
-          })
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            isValidOrder
+              ? { pre_checkout_query_id: pcq.id, ok: true }
+              : { pre_checkout_query_id: pcq.id, ok: false, error_message: 'Invalid order details. Please try again.' }
+          )
         }
       );
-      const answerData = await answer.json();
-      console.log('answerPreCheckoutQuery:',
-        answerData);
 
       return res.status(200).json({ ok: true });
     }
 
     if (update.message?.successful_payment) {
       const payment = update.message.successful_payment;
-      const payload = payment.invoice_payload;
-      const chargeId = payment.telegram_payment_charge_id;
+      const chargeId = String(payment.telegram_payment_charge_id || '').trim();
+      const parsed = parseInvoicePayload(payment.invoice_payload);
+      const fromId = update.message.from?.id !== undefined ? String(update.message.from.id) : '';
 
-      console.log('successful_payment:',
-        payload, chargeId);
+      if (!parsed || !chargeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(chargeId)) {
+        logSecurely('webhook-payment-invalid-payload', { hasChargeId: Boolean(chargeId) });
+        return res.status(200).json({ ok: true });
+      }
 
-      const underscoreIndex = payload.indexOf('_');
-      const wallpaperId = payload.substring(0, underscoreIndex);
-      const userId = payload.substring(underscoreIndex + 1);
+      const { productId, userId } = parsed;
+      const product = PRODUCTS[productId];
+      if (
+        !product
+        || payment.currency !== 'XTR'
+        || Number(payment.total_amount) !== product.price
+        || (fromId && userId !== fromId)
+      ) {
+        logSecurely('webhook-payment-validation-failed', { productId, currency: payment.currency });
+        return res.status(200).json({ ok: true });
+      }
 
-      console.log('Unlocking:', wallpaperId,
-        'for user:', userId);
+      if (!FIREBASE_DATABASE_URL) {
+        return res.status(500).json({ error: 'Database not configured' });
+      }
 
-      if (FIREBASE_DATABASE_URL
-        && wallpaperId && userId) {
-        try {
-          const WALLPAPER_IDS = ['galaxy', 'sakura', 'ocean',
-            'forest', 'fire', 'aurora', 'samurai', 'moonlight',
-            'meadow', 'castle', 'neon'];
+      // Idempotency check: prevent duplicate fulfillment on Telegram retries
+      const existingRes = await fetch(
+        `${FIREBASE_DATABASE_URL}/payments/${encodeURIComponent(chargeId)}.json`
+      );
+      if (!existingRes.ok) {
+        return res.status(500).json({ error: 'Database read failed' });
+      }
+      const existingPayment = await existingRes.json();
+      if (existingPayment) {
+        logSecurely('webhook-payment-duplicate', { productId });
+        return res.status(200).json({ ok: true, duplicate: true });
+      }
 
-          if (WALLPAPER_IDS.includes(wallpaperId)) {
-            const fbRes = await fetch(
-              `${FIREBASE_DATABASE_URL}/users/${userId}/unlockedWallpapers/${wallpaperId}.json`,
-              {
-                method: 'PUT',
-                headers: {
-                  'Content-Type': 'application/json'
-                },
-                body: 'true'
-              }
-            );
-            console.log('Firebase unlock status:',
-              fbRes.status);
-          } else {
-            await fetch(
-              `${FIREBASE_DATABASE_URL}/users/${userId}/ownedItems/${wallpaperId}.json`,
-              {
-                method: 'PUT',
-                body: 'true',
-                headers: { 'Content-Type': 'application/json' }
-              }
-            );
+      const encodedUser = encodeURIComponent(userId);
+      const encodedProduct = encodeURIComponent(productId);
 
-            if (wallpaperId === 'xp_boost_week') {
-              const expiry = Date.now()
-                + 7 * 24 * 60 * 60 * 1000;
-              await fetch(
-                `${FIREBASE_DATABASE_URL}/users/${userId}/xpBoostExpiry.json`,
-                {
-                  method: 'PUT',
-                  body: String(expiry),
-                  headers: { 'Content-Type': 'application/json' }
-                }
-              );
-            }
+      if (WALLPAPER_IDS.includes(productId)) {
+        const fbRes = await fetch(
+          `${FIREBASE_DATABASE_URL}/users/${encodedUser}/unlockedWallpapers/${encodedProduct}.json`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: 'true'
           }
+        );
+        if (!fbRes.ok) {
+          throw new Error(`Failed to unlock wallpaper: HTTP ${fbRes.status}`);
+        }
+      } else {
+        const itemRes = await fetch(
+          `${FIREBASE_DATABASE_URL}/users/${encodedUser}/ownedItems/${encodedProduct}.json`,
+          {
+            method: 'PUT',
+            body: 'true',
+            headers: { 'Content-Type': 'application/json' }
+          }
+        );
+        if (!itemRes.ok) {
+          throw new Error(`Failed to grant item: HTTP ${itemRes.status}`);
+        }
 
-          await fetch(
-            `${FIREBASE_DATABASE_URL}/payments/${chargeId}.json`,
+        if (productId === 'xp_boost_week') {
+          const expiry = Date.now() + 7 * 24 * 60 * 60 * 1000;
+          const xpRes = await fetch(
+            `${FIREBASE_DATABASE_URL}/users/${encodedUser}/xpBoostExpiry.json`,
             {
               method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                userId,
-                wallpaperId,
-                amount: payment.total_amount,
-                currency: 'XTR',
-                timestamp: Date.now(),
-                chargeId
-              })
+              body: String(expiry),
+              headers: { 'Content-Type': 'application/json' }
             }
           );
-        } catch (fbErr) {
-          console.error('Firebase error:', fbErr);
+          if (!xpRes.ok) {
+            throw new Error(`Failed to set XP boost: HTTP ${xpRes.status}`);
+          }
+        } else if (productId === 'badge_champion') {
+          await fetch(
+            `${FIREBASE_DATABASE_URL}/users/${encodedUser}/badges/champion.json`,
+            {
+              method: 'PUT',
+              body: 'true',
+              headers: { 'Content-Type': 'application/json' }
+            }
+          );
         }
       }
 
+      const payRes = await fetch(
+        `${FIREBASE_DATABASE_URL}/payments/${encodeURIComponent(chargeId)}.json`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId,
+            productId,
+            wallpaperId: productId,
+            amount: payment.total_amount,
+            currency: 'XTR',
+            timestamp: Date.now(),
+            chargeId
+          })
+        }
+      );
+      if (!payRes.ok) {
+        throw new Error(`Failed to record payment: HTTP ${payRes.status}`);
+      }
+
+      logSecurely('webhook-payment-fulfilled', { productId });
       return res.status(200).json({ ok: true });
     }
 
     return res.status(200).json({ ok: true });
 
   } catch (e) {
-    console.error('Webhook error:', e);
-    return res.status(200).json({ ok: true });
+    console.error('Webhook error:', e?.message || e);
+    return res.status(500).json({ error: 'Temporary fulfillment error' });
   }
 });
 

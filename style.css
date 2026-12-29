@@ -502,43 +502,49 @@ body {
   transform: translateX(-50%);
   width: 100%;
   max-width: 480px;
-  height: var(--nav-height);
-  background: rgba(8, 6, 24, 0.75);
+  height: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px));
+  background: rgba(8, 6, 24, 0.85);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border-top: 1px solid rgba(129, 140, 248, 0.12);
+  border-top: 1px solid rgba(129, 140, 248, 0.14);
   box-shadow:
     0 -8px 32px rgba(0, 0, 0, 0.4),
     inset 0 1px 0 rgba(129, 140, 248, 0.06);
   display: flex;
   align-items: center;
+  justify-content: space-around;
   z-index: 300;
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
 }
 
 .nav-btn {
   flex: 1;
+  height: var(--nav-height);
   background: none;
   border: none;
-  color: #475569;
+  color: #64748b;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 8px 0;
+  padding: 6px 2px 10px;
+  margin: 0;
   transition: color 0.2s;
   min-height: 44px;
+  box-sizing: border-box;
 }
 .nav-btn:hover { color: var(--text-primary); }
 .nav-btn.active { color: #818cf8; }
-.nav-btn.active .nav-icon { transform: scale(1.1); }
+.nav-btn.active .nav-icon { transform: scale(1.08); }
 
-.nav-icon { display: block; transition: transform 0.2s; flex-shrink: 0; }
-.nav-label { font-size: 11px; font-weight: 500; }
+.nav-icon { display: block; transition: transform 0.2s; flex-shrink: 0; width: 22px; height: 22px; }
+.nav-label { font-size: 11px; font-weight: 500; line-height: 1.1; white-space: nowrap; }
 
 /* Battle nav icon: pink when active */
-.nav-btn[data-screen="battle"] .battle-icon { color: #475569; }
+.nav-btn[data-screen="battle"] .battle-icon { color: #64748b; }
 .nav-btn[data-screen="battle"].active .battle-icon {
   color: #f472b6 !important;
   filter: drop-shadow(0 0 5px rgba(244, 114, 182, 0.7));
@@ -1338,6 +1344,8 @@ body {
 
 /* ===== BATTLE SCREEN ===== */
 #screen-battle {
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1512,10 +1520,10 @@ body {
   display: flex;
   gap: 4px;
 }
-}
 
 .tournament-join-btn {
-  margin-top: 10px;
+  margin-top: 12px;
+  width: 100%;
 }
 
 .tournament-rank-card,
@@ -1720,8 +1728,11 @@ body {
   padding: 14px 32px;
 }
 
-/* ===== PROFILE SCREEN ===== */
-#screen-profile {
+/* ===== PROFILE & STORE SCREENS ===== */
+#screen-profile,
+#screen-store {
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2117,13 +2128,7 @@ body {
 
 /* ===== GAME BOARD OVERLAY ===== */
 #game-board {
-  background: rgba(10, 8, 30, 0.85);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-#board {
-  background: rgba(10, 8, 30, 0.6);
+  background: rgba(10, 8, 30, 0.72);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(129, 140, 248, 0.2);
@@ -2415,6 +2420,8 @@ body {
 
 /* ===== NEW LEADERBOARD ===== */
 #screen-leaderboard {
+  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -2425,7 +2432,7 @@ body {
   align-items: center;
   gap: 14px;
   margin: 14px 14px 0;
-  padding: 14px 16px;
+  padding: 14px 54px 14px 16px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(129, 140, 248, 0.15);
   border-radius: 16px;
@@ -2435,6 +2442,7 @@ body {
   flex-shrink: 0;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  position: relative;
 }
 
 .lb-my-avatar {
@@ -2668,10 +2676,10 @@ body {
 /* ===== HELP BUTTON ===== */
 .help-btn {
   position: absolute;
-  top: 16px;
-  right: 16px;
-  width: 36px;
-  height: 36px;
+  top: 30px;
+  right: 24px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: rgba(129, 140, 248, 0.15);
   border: 1px solid rgba(129, 140, 248, 0.3);
@@ -2704,6 +2712,7 @@ body {
 
 .help-modal-content h3 {
   margin: 0;
+  padding: 0 36px;
   font-size: 18px;
   color: #818cf8;
   text-align: center;
@@ -2799,9 +2808,11 @@ body {
 
 /* Settings modal coins badge */
 .settings-coins-badge {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 44px);
   margin-bottom: 16px;
   padding: 8px 14px;
   background: rgba(245, 158, 11, 0.1);
@@ -2933,36 +2944,42 @@ body {
 /* ===== STORE THEMES ===== */
 
 /* GOLD THEME */
-body.theme-gold .cell[data-mark="x"] {
+body.theme-gold .cell[data-mark="x"],
+body.theme-gold .cell[data-mark="x"] .cell-mark {
   color: #fbbf24 !important;
-  text-shadow: 0 0 20px rgba(251,191,36,0.8),
-               0 0 40px rgba(251,191,36,0.4);
+  text-shadow: 0 0 20px rgba(251,191,36,0.85),
+               0 0 40px rgba(251,191,36,0.45);
 }
-body.theme-gold .cell[data-mark="o"] {
+body.theme-gold .cell[data-mark="o"],
+body.theme-gold .cell[data-mark="o"] .cell-mark {
   color: #f59e0b !important;
-  text-shadow: 0 0 20px rgba(245,158,11,0.8),
-               0 0 40px rgba(245,158,11,0.4);
+  text-shadow: 0 0 20px rgba(245,158,11,0.85),
+               0 0 40px rgba(245,158,11,0.45);
 }
 
 /* FIRE THEME */
-body.theme-fire .cell[data-mark="x"] {
+body.theme-fire .cell[data-mark="x"],
+body.theme-fire .cell[data-mark="x"] .cell-mark {
   color: #ef4444 !important;
-  text-shadow: 0 0 20px rgba(239,68,68,0.8),
-               0 0 40px rgba(239,68,68,0.4);
+  text-shadow: 0 0 20px rgba(239,68,68,0.85),
+               0 0 40px rgba(239,68,68,0.45);
 }
-body.theme-fire .cell[data-mark="o"] {
+body.theme-fire .cell[data-mark="o"],
+body.theme-fire .cell[data-mark="o"] .cell-mark {
   color: #f97316 !important;
-  text-shadow: 0 0 20px rgba(249,115,22,0.8),
-               0 0 40px rgba(249,115,22,0.4);
+  text-shadow: 0 0 20px rgba(249,115,22,0.85),
+               0 0 40px rgba(249,115,22,0.45);
 }
 
 /* ICE THEME */
-body.theme-ice .cell[data-mark="x"] {
+body.theme-ice .cell[data-mark="x"],
+body.theme-ice .cell[data-mark="x"] .cell-mark {
   color: #bae6fd !important;
   text-shadow: 0 0 20px rgba(186,230,253,0.9),
                0 0 40px rgba(186,230,253,0.5);
 }
-body.theme-ice .cell[data-mark="o"] {
+body.theme-ice .cell[data-mark="o"],
+body.theme-ice .cell[data-mark="o"] .cell-mark {
   color: #e0f2fe !important;
   text-shadow: 0 0 20px rgba(224,242,254,0.9),
                0 0 40px rgba(224,242,254,0.5);
@@ -2992,17 +3009,19 @@ body.theme-ice .cell[data-mark="o"] {
   }
 }
 
-/* PROFILE BORDERS */
-body.border-gold .avatar-circle,
-body.border-gold [class*="avatar"] {
+/* PROFILE BORDERS (scoped to current user's own avatars only) */
+body.border-gold #home-avatar,
+body.border-gold #profile-avatar,
+body.border-gold #lb-my-avatar {
   border: 3px solid #fbbf24 !important;
   box-shadow:
     0 0 0 1px rgba(251,191,36,0.3),
     0 0 16px rgba(251,191,36,0.5) !important;
 }
 
-body.border-purple .avatar-circle,
-body.border-purple [class*="avatar"] {
+body.border-purple #home-avatar,
+body.border-purple #profile-avatar,
+body.border-purple #lb-my-avatar {
   border: 3px solid #a78bfa !important;
   box-shadow:
     0 0 0 1px rgba(167,139,250,0.3),
@@ -3016,109 +3035,121 @@ body.border-purple [class*="avatar"] {
   filter: drop-shadow(0 0 4px rgba(251,191,36,0.8));
 }
 
-/* ===== JUICE FX: SOUND/PARTICLE INTEGRATION SUPPORT ===== */
-@keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-6px); }
-  40% { transform: translateX(6px); }
-  60% { transform: translateX(-4px); }
-  80% { transform: translateX(4px); }
+/* XP BOOST PILL */
+.xp-boost-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
 }
 
-.cell.shake {
-  animation: shake 0.4s ease-in-out;
-  border-color: #ef4444 !important;
+/* MATCH HISTORY */
+.match-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-@keyframes markPlace {
-  0% { transform: scale(0) rotate(-180deg); opacity: 0; }
-  60% { transform: scale(1.25) rotate(10deg); }
-  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+.match-history-empty {
+  text-align: center;
+  font-size: 13px;
+  color: #64748b;
+  padding: 16px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(129, 140, 248, 0.2);
+  border-radius: 12px;
 }
 
-.cell-mark {
-  display: inline-block;
+.match-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(129, 140, 248, 0.14);
+  border-radius: 12px;
 }
 
-.cell-mark.placed {
-  animation: markPlace 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+.match-history-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
 }
 
-button, .btn, .menu-btn, .cell {
-  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-              box-shadow 0.3s ease,
-              background 0.2s ease,
-              border-color 0.2s ease;
+.match-result-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
 }
 
-button:hover, .btn:hover, .menu-btn:hover {
-  transform: translateY(-2px) scale(1.02);
+.match-result-badge.win {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.35);
 }
 
-button:active, .btn:active, .menu-btn:active, .cell:active {
-  transform: translateY(0) scale(0.97);
+.match-result-badge.loss {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
 }
 
-.cell {
-  position: relative;
+.match-result-badge.draw {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.match-history-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.match-history-opponent {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.cell::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at var(--mx, 50%) var(--my, 50%),
-    rgba(99, 102, 241, 0.12),
-    transparent 60%
-  );
-  opacity: 0;
-  transition: opacity 0.3s;
-  pointer-events: none;
+.match-history-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
 }
 
-.cell:hover::before {
-  opacity: 1;
+.match-history-xp {
+  font-size: 12px;
+  font-weight: 700;
+  color: #a78bfa;
+  flex-shrink: 0;
 }
 
-@keyframes winnerPulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
+/* RTL SUPPORT */
+html[dir="rtl"] .back-btn {
+  transform: scaleX(-1);
 }
 
-.cell.winner,
-.cell.winning {
-  background: rgba(34, 197, 94, 0.08) !important;
-  border-color: rgba(34, 197, 94, 0.4) !important;
-  animation: winnerPulse 0.6s ease-in-out 3;
-}
-
-.screen {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition: opacity 0.5s cubic-bezier(0.22, 1, 0.36, 1),
-              transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.screen:not(.hidden) .btn,
-.screen:not(.hidden) .cell {
-  opacity: 0;
-  transform: translateY(15px);
-  animation: staggerIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-
-.screen:not(.hidden) .btn:nth-child(1),
-.screen:not(.hidden) .cell:nth-child(1) { animation-delay: 0.05s; }
-.screen:not(.hidden) .btn:nth-child(2),
-.screen:not(.hidden) .cell:nth-child(2) { animation-delay: 0.1s; }
-.screen:not(.hidden) .btn:nth-child(3),
-.screen:not(.hidden) .cell:nth-child(3) { animation-delay: 0.15s; }
-.screen:not(.hidden) .btn:nth-child(4),
-.screen:not(.hidden) .cell:nth-child(4) { animation-delay: 0.2s; }
-
-@keyframes staggerIn {
-  to { opacity: 1; transform: translateY(0); }
+/* WALLPAPER PREVIEW FALLBACK */
+.wp-preview-image-wrap {
+  background: radial-gradient(circle at 50% 35%, #312e81, #0f172a 75%);
 }
 
 /* STORE BUTTON STATES */

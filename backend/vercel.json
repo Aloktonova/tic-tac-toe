@@ -6,9 +6,10 @@
       "dest": "/api/index.js"
     }
   ],
-  "functions": {
-    "api/index.js": {
-      "runtime": "@vercel/node"
+  "crons": [
+    {
+      "path": "/api/daily-broadcast",
+      "schedule": "0 9 * * *"
     }
-  }
+  ]
 }

@@ -1,83 +1,104 @@
 {
   "rules": {
     "users": {
+      ".indexOn": ["wins", "lastActive"],
       "$userId": {
-        ".read": "$userId === auth.uid || auth !== null",
+        ".read": "$userId === auth.uid",
         ".write": false,
-        ".description": "User profiles: name and language can be edited by owner, stats are server-write-only",
         "name": {
+          ".read": "auth !== null",
           ".write": "$userId === auth.uid",
-          ".description": "User can update their own name"
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50"
         },
         "language": {
           ".write": "$userId === auth.uid",
-          ".description": "User can update their preferred language"
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 10"
         },
         "lastNotificationTimestamp": {
-          ".write": false,
-          ".description": "Server-tracked last notification send time to prevent duplicates"
+          ".write": false
         },
         "telegramUsername": {
           ".write": "$userId === auth.uid",
-          ".description": "Player's Telegram username (e.g., @username), stored for admin notifications"
+          ".validate": "newData.isString() && newData.val().length <= 64"
         },
         "lastActive": {
+          ".read": "auth !== null",
           ".write": "$userId === auth.uid",
-          ".description": "User can update their last active timestamp"
+          ".validate": "newData.isNumber() && newData.val() > 0"
         },
         "unlockedWallpapers": {
           ".read": "$userId === auth.uid",
-          ".write": false,
-          ".description": "Unlocked wallpapers are server-managed only"
+          ".write": false
+        },
+        "ownedWallpapers": {
+          ".read": "$userId === auth.uid",
+          ".write": false
+        },
+        "ownedItems": {
+          ".read": "$userId === auth.uid",
+          ".write": false
+        },
+        "xpBoostExpiry": {
+          ".read": "$userId === auth.uid",
+          ".write": false
+        },
+        "badges": {
+          ".read": "$userId === auth.uid",
+          ".write": false
         },
         "coins": {
           ".read": "$userId === auth.uid",
-          ".write": false,
-          ".description": "Coins are server-managed, protected from client writes"
+          ".write": false
         },
         "wins": {
           ".read": true,
-          ".write": false,
-          ".description": "Win count visible publicly, server-managed only"
+          ".write": false
         },
         "losses": {
           ".read": "$userId === auth.uid",
-          ".write": false,
-          ".description": "Loss count private, server-managed only"
+          ".write": false
+        },
+        "draws": {
+          ".read": "$userId === auth.uid",
+          ".write": false
         },
         "xp": {
           ".read": "$userId === auth.uid",
-          ".write": false,
-          ".description": "XP is server-managed, protected from manipulation"
+          ".write": false
+        },
+        "matchHistory": {
+          ".read": "$userId === auth.uid",
+          ".write": "$userId === auth.uid",
+          ".indexOn": ["timestamp"],
+          "$matchId": {
+            ".validate": "newData.hasChildren(['opponent', 'result', 'mode', 'timestamp']) && newData.child('opponent').isString() && newData.child('opponent').val().length <= 60 && newData.child('result').val().matches(/^(win|loss|draw)$/) && newData.child('timestamp').isNumber()"
+          }
         }
       }
     },
     "rooms": {
-      ".description": "Game rooms with real-time board state and chat",
       "$roomId": {
-        ".read": true,
-        ".write": "auth !== null",
-        ".description": "Authenticated users can join/update rooms"
+        ".read": "auth !== null && (!data.exists() || data.child('playerX').val() === auth.uid || data.child('playerO').val() === auth.uid || data.child('status').val() === 'waiting')",
+        ".write": "auth !== null && (!data.exists() || data.child('playerX').val() === auth.uid || data.child('playerO').val() === auth.uid || (data.child('status').val() === 'waiting' && !data.child('playerO').exists() && newData.child('playerO').val() === auth.uid))",
+        ".validate": "newData.hasChildren(['status'])"
       }
     },
     "queue": {
-      ".description": "Battle matchmaking queue entries",
+      ".indexOn": ["status"],
       "$userId": {
-        ".read": true,
+        ".read": "auth !== null",
         ".write": "$userId === auth.uid",
-        ".description": "Users can only add/remove themselves from queue"
+        ".validate": "!newData.exists() || (newData.hasChildren(['status']) && newData.child('status').isString())"
       }
     },
     "payments": {
       ".read": false,
-      ".write": false,
-      ".description": "Payment records are server-only, never exposed to clients"
+      ".write": false
     },
     "leaderboard": {
       ".read": true,
       ".write": false,
-      ".description": "Main leaderboard is read-only for clients",
-      ".indexOn": ["wins", "createdAt"],
+      ".indexOn": ["wins", "points", "updatedAt", "createdAt"],
       "$userId": {
         ".read": true,
         ".write": false
@@ -85,75 +106,57 @@
     },
     "tournaments": {
       ".read": true,
-      ".description": "Tournament system with current tournament and history",
       ".indexOn": ["season", "endAt"],
       "current": {
         ".read": true,
         ".write": false,
-        ".description": "Current tournament metadata is read-only. Writes via transactions only for atomicity.",
         ".indexOn": ["season"],
         "playerCount": {
-          ".write": false,
-          ".description": "Player count is server-managed via ServerValue.increment()"
+          ".write": false
         },
         "players": {
           ".read": true,
-          ".description": "Tournament player list with individual stats, only users can write to their own entry",
           ".indexOn": ["uid", "joinedAt"],
           "$userId": {
             ".read": true,
-            ".write": "auth !== null && $userId === auth.uid",
-            ".validate": "$userId === auth.uid",
-            ".description": "Each user can update their own tournament stats (enforced in code via transaction pattern)",
-            "uid": { 
-              ".write": "$userId === auth.uid",
-              ".validate": "newData.val() === $userId",
-              ".description": "User can only set their own uid to match path"
+            "uid": {
+              ".write": "auth !== null && $userId === auth.uid",
+              ".validate": "newData.val() === $userId"
             },
-            "name": { 
-              ".write": "$userId === auth.uid",
-              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50",
-              ".description": "User can update name with validation"
+            "name": {
+              ".write": "auth !== null && $userId === auth.uid",
+              ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50"
             },
-            "wins": { 
-              ".write": false,
-              ".description": "Tournament wins updated via server-side increment operations"
+            "wins": {
+              ".write": false
             },
-            "losses": { 
-              ".write": false,
-              ".description": "Tournament losses updated via server-side increment operations"
+            "losses": {
+              ".write": false
             },
-            "draws": { 
-              ".write": false,
-              ".description": "Tournament draws updated via server-side increment operations"
+            "draws": {
+              ".write": false
             },
-            "best_streak": { 
-              ".write": false,
-              ".description": "Best streak is server-calculated only"
+            "best_streak": {
+              ".write": false
             },
-            "joinedAt": { 
-              ".write": "$userId === auth.uid",
-              ".validate": "newData.isNumber() && newData.val() > 0",
-              ".description": "User sets join time once (immutable thereafter)"
+            "joinedAt": {
+              ".write": "auth !== null && $userId === auth.uid && !data.exists()",
+              ".validate": "newData.isNumber() && newData.val() > 0"
             }
           }
         },
         "leaderboard": {
           ".read": true,
-          ".description": "Tournament leaderboard is read-only for parent level. Points calculated via transactions only, indexed for fast queries",
           ".indexOn": ["points", "wins", "updatedAt"],
           "$userId": {
             ".read": true,
-            ".write": "$userId === auth.uid",
-            ".validate": "$userId === newData.child('uid').val()",
-            ".description": "Authenticated users can update their own leaderboard entry to sync points from tournament stats"
+            ".write": false
           }
         }
       },
       "history": {
         ".read": true,
         ".write": false,
-        ".description": "Tournament history is archived and read-only",
         ".indexOn": ["season", "archivedAt"],
         "$historyId": {
           ".read": true,
@@ -162,26 +165,21 @@
       }
     },
     "notifications": {
-      ".description": "Telegram notification system: templates, logs, and settings",
       "templates": {
         ".read": true,
-        ".write": false,
-        ".description": "Notification templates are server-managed only"
+        ".write": false
       },
       "recent": {
         ".read": false,
-        ".write": false,
-        ".description": "Lightweight recent send log, server-only"
+        ".write": false
       },
       "status": {
         ".read": false,
-        ".write": false,
-        ".description": "Last auto-notification timestamps, server-only"
+        ".write": false
       },
       "logs": {
         ".read": false,
         ".write": false,
-        ".description": "Notification logs are server-only, never exposed to clients except through admin API",
         ".indexOn": ["sentAt"],
         "$date": {
           ".read": false,
@@ -194,8 +192,7 @@
       },
       "settings": {
         ".read": false,
-        ".write": false,
-        ".description": "Admin notification settings, server-managed only"
+        ".write": false
       }
     }
   }
