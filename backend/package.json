@@ -10,6 +10,7 @@
     "firebase-admin": "^12.7.0"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "check": "node --check api/index.js && node --check lib/telegram-stars.js"
   }
 }
