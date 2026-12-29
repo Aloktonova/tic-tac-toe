@@ -1,18 +1,20 @@
 const express = require('express');
 const crypto = require('crypto');
-const admin = require('firebase-admin');
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getDatabase } = require('firebase-admin/database');
 const rateLimit = require('express-rate-limit');
 const { fulfillStarsPayment } = require('../lib/telegram-stars');
 
 let firebaseAdminReady = false;
-if (!admin.apps.length) {
+if (!getApps().length) {
   try {
     if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
       const serviceAccount = JSON.parse(
         process.env.FIREBASE_SERVICE_ACCOUNT_JSON
       );
-      admin.initializeApp({
-        credential: admin.credential.cert(serviceAccount),
+      initializeApp({
+        credential: cert(serviceAccount),
         databaseURL: process.env.FIREBASE_DATABASE_URL || 'https://tic-tac-toe-a19ae-default-rtdb.firebaseio.com'
       });
       firebaseAdminReady = true;
@@ -2216,7 +2218,7 @@ app.post('/api/firebase-token', firebaseTokenRateLimit, async (req, res) => {
     return res.status(403).json({ error: 'Telegram user ID mismatch' });
   }
   try {
-    const token = await admin.auth().createCustomToken(verifiedUid);
+    const token = await getAuth().createCustomToken(verifiedUid);
     return res.json({ token, uid: verifiedUid });
   } catch (e) {
     console.error('createCustomToken error:', e?.message || e);
@@ -2344,7 +2346,7 @@ app.all('/api/webhook', async (req, res) => {
       }
 
       const result = await fulfillStarsPayment({
-        database: admin.database(),
+        database: getDatabase(),
         chargeId,
         userId,
         productId,
