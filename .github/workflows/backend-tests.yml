@@ -30,3 +30,9 @@ jobs:
       - name: Run backend tests
         working-directory: backend
         run: npm test
+      - name: Report dependency security advisories
+        working-directory: backend
+        shell: bash
+        run: |
+          npm audit --json > /tmp/npm-audit.json || true
+          node -e "const a=require('/tmp/npm-audit.json'); const v=a.vulnerabilities||{}; console.log(JSON.stringify({summary:a.metadata?.vulnerabilities,packages:Object.entries(v).map(([name,x])=>({name,severity:x.severity,range:x.range,fixAvailable:x.fixAvailable}))},null,2))"
