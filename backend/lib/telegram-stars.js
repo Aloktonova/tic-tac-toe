@@ -60,9 +60,6 @@ async function fulfillStarsPayment({
 
   const currentPayment = claim.snapshot.val();
   if (!claim.committed) {
-    if (currentPayment?.status === 'fulfilled' || (currentPayment && !currentPayment.status)) {
-      return { status: 'duplicate' };
-    }
     if (
       currentPayment
       && (
@@ -72,6 +69,9 @@ async function fulfillStarsPayment({
       )
     ) {
       return { status: 'conflict' };
+    }
+    if (currentPayment?.status === 'fulfilled' || (currentPayment && !currentPayment.status)) {
+      return { status: 'duplicate' };
     }
     return { status: 'processing' };
   }
