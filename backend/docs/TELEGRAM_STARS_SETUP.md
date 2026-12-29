@@ -66,6 +66,12 @@ The automated tests use a fake in-memory Realtime Database and do not contact Te
 
 ## Dependency audit snapshot
 
-The Node 26 CI run on 2026-12-29 reported 18 backend dependency advisories: 2 critical, 4 high, and 12 moderate. The critical transitive packages reported were `proxy-addr` and `websocket-driver`; high advisories also included `@fastify/busboy`, `@grpc/grpc-js`, `body-parser`, and `node-forge`. The audit identified `firebase-admin` 14.7.0 as the available major-version remediation for several Firebase dependency advisories, while the current manifest still uses 12.7.0.
+Initial audit found 18 advisories (2 critical, 4 high, 12 moderate). The reviewed remediation now pins Firebase Admin to `^13.10.0`, overrides the vulnerable `qs` and `uuid` transitive versions, and refreshes the lockfile. A Node 24 CI run completed all 8 tests and reported **0 dependency advisories** (`info: 0, low: 0, moderate: 0, high: 0, critical: 0`). Firebase Admin 14.7.0 was trialed but caused Vercel function invocation failures, so the preview-compatible 13.10 line was retained. Do not use `npm audit fix --force` blindly.
 
-These vulnerabilities are not resolved by the payment patch. Upgrade the backend dependency tree in a separate reviewed change, run the full backend tests and Vercel preview build, and confirm API compatibility before promoting. Do not use `npm audit fix --force` blindly.
+
+## Preview verification (2026-12-29)
+
+- Vercel preview build for the improvement branch completed with state `READY`.
+- `GET /api/health` returned HTTP 200.
+- `GET /api/webhook` returned HTTP 503 with `Payment webhook is not configured`. This is intentional fail-closed behavior because `WEBHOOK_SECRET` is absent from the connected Vercel environment-variable list.
+- No Telegram charges, live purchases, production secret changes, or production deployments were performed.
