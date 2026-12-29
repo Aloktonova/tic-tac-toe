@@ -2,7 +2,7 @@
   "name": "tictactoe-backend",
   "version": "1.0.0",
   "engines": {
-    "node": "26.x"
+    "node": "24.x"
   },
   "dependencies": {
     "express": "^4.21.2",
