@@ -5700,7 +5700,7 @@ async function buyWithStars(itemId) {
       return;
     }
 
-    tgApp.openInvoice(data.invoiceLink, (status) => {
+    tgApp.openInvoice(data.invoiceLink, async (status) => {
       if (status === "paid") {
         // The Telegram client callback is not proof of fulfillment. Wait for
         // the signed-payment webhook to persist the entitlement in Firebase.
