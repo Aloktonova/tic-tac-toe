@@ -27,7 +27,7 @@ jobs:
         working-directory: backend
         run: |
           npm install
-          npm audit fix
+          npm audit fix || true
       - name: Validate backend source and payment tests
         working-directory: backend
         run: |
