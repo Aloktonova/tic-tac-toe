@@ -7,10 +7,13 @@
   "dependencies": {
     "express": "^4.21.2",
     "express-rate-limit": "^7.4.1",
-    "firebase-admin": "^12.7.0"
+    "firebase-admin": "^14.7.0"
   },
   "scripts": {
     "test": "node --test",
     "check": "node --check api/index.js && node --check lib/telegram-stars.js"
+  },
+  "overrides": {
+    "qs": "^6.17.2"
   }
 }
