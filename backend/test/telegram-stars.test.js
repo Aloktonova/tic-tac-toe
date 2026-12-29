@@ -68,18 +68,19 @@ test('duplicate webhook delivery does not grant a second time', async () => {
   assert.deepEqual(Object.keys(db.data.users.telegram_42.paymentGrants), ['charge_123']);
 });
 
-test('active processing lease prevents concurrent duplicate fulfillment', async () => {
+test('concurrent webhook delivery cannot claim an active processing charge twice', async () => {
   const db = createFakeDatabase();
-  const first = await fulfillStarsPayment({ database: db, ...base });
-  const second = await fulfillStarsPayment({ database: db, ...base, now: base.now + 1000 });
+  const [first, second] = await Promise.all([
+    fulfillStarsPayment({ database: db, ...base }),
+    fulfillStarsPayment({ database: db, ...base, now: base.now + 1000 })
+  ]);
 
-  assert.equal(first.status, 'fulfilled');
-  assert.equal(second.status, 'duplicate');
+  assert.deepEqual([first.status, second.status].sort(), ['fulfilled', 'processing']);
   assert.equal(Object.keys(db.data.users.telegram_42.paymentGrants).length, 1);
 });
 
 test('XP boost retries do not extend expiry twice', async () => {
-  const db = createFakeDatabase({ users: { telegram_42: { xpBoostExpiry: base.now + 1000 } } });
+  const db = createFakeDatabase({ users: { telegram_42: { xpBoostExpiry: base.now - 1000 } } });
   const payment = { ...base, productId: 'xp_boost_week', productName: 'XP Boost 7 Days', amount: 25, isWallpaper: false };
   await fulfillStarsPayment({ database: db, ...payment });
   const expectedExpiry = base.now + 7 * 24 * 60 * 60 * 1000;
